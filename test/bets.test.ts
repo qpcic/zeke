@@ -233,3 +233,27 @@ test('bets: odds from the teams\' ranks; props settle from the game; history and
   assert.match(h.embed.fields![0]!.value, /✅ \*\*\+250\*\* · Star gets first blood · 50 @ 6×/);
   assert.match(h.embed.description!, /Backs \*\*Star\*\* most \(1 bets\)/);
 });
+
+test('bets: points belong to the Discord user, the same in every server', async () => {
+  const { mock, service, clock } = setup();
+  const a = mock.addAccount('Roamer', 'EUW', 'EUW1', ranks);
+  await service.addPlayer('g1', 'EUW', 'Roamer#EUW');
+  await service.addPlayer('g2', 'EUW', 'Roamer#EUW');
+  mock.addAccount('Fan', 'EUW', 'EUW1', ranks);
+  await service.linkUser('u1', 'EUW', 'Fan#EUW');
+  const { poster, msgs } = fakePoster();
+  service.setLogPoster(poster);
+  service.setBetChannel('g1', '701');
+  service.setBetChannel('g2', '702');
+  await service.tick();
+  mock.startLive({ players: [{ puuid: a.puuid, team: 100, championId: 1 }] });
+  clock.advance(2 * MIN);
+  await service.tick();
+  const ids = [...msgs.values()].map((m) => Number((m.reply.components![0] as any).components[0].custom_id.split(':')[2]));
+  assert.equal(ids.length, 2, 'a post in each server');
+  service.bets.place(ids[0]!, 'u1', 'win', '300');
+  assert.equal(service.bets.balance('g2', 'u1'), 700, 'spent in g1, gone in g2 too');
+  service.bets.place(ids[1]!, 'u1', 'loss', '200');
+  assert.equal(service.bets.balance('g1', 'u1'), 500);
+  assert.match(service.bets.pointsReply('g2', 'u1').embed.description!, /\*\*500\*\* points/);
+});

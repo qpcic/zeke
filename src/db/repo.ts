@@ -12,6 +12,8 @@ export interface BetRoundRow {
   opened_at: number; closes_at: number; status: 'open' | 'locked' | 'settled' | 'void'; result: 'win' | 'loss' | 'remake' | null; has_draft: number; participants: string; history?: string | null;
   win_odds: number; loss_odds: number; markets: string; outcome?: string | null;
 }
+/** Wallets are per Discord user, kept under one key (the column used to be a server id). */
+export const GLOBAL_WALLET = '*';
 export interface BetRow { round_id: number; user_id: string; side: 'win' | 'loss'; amount: number; payout: number | null; placed_at: number; odds: number }
 export interface PropRow { round_id: number; user_id: string; market: string; side: string; odds: number; amount: number; payout: number | null; placed_at: number }
 export interface PlayerRow {
@@ -86,7 +88,7 @@ export class Repo {
     try {
       const res = this.db.prepare('INSERT OR IGNORE INTO bets (round_id, user_id, side, amount, placed_at, odds) VALUES (?, ?, ?, ?, ?, ?)').run(roundId, userId, side, amount, at, odds);
       if (!res.changes) { this.db.exec('ROLLBACK'); return false; }
-      this.db.prepare('UPDATE wallets SET points = points - ? WHERE guild_id = ? AND user_id = ?').run(amount, guildId, userId);
+      this.db.prepare('UPDATE wallets SET points = points - ? WHERE guild_id = ? AND user_id = ?').run(amount, GLOBAL_WALLET, userId);
       this.db.exec('COMMIT');
       return true;
     } catch (e) {
@@ -100,11 +102,11 @@ export class Repo {
     try {
       for (const [userId, payout] of payouts) {
         this.db.prepare('UPDATE bets SET payout = ? WHERE round_id = ? AND user_id = ?').run(payout, round.id, userId);
-        if (payout) this.db.prepare('UPDATE wallets SET points = points + ? WHERE guild_id = ? AND user_id = ?').run(payout, round.guild_id, userId);
+        if (payout) this.db.prepare('UPDATE wallets SET points = points + ? WHERE guild_id = ? AND user_id = ?').run(payout, GLOBAL_WALLET, userId);
       }
       for (const p of props) {
         this.db.prepare('UPDATE bet_props SET payout = ? WHERE round_id = ? AND user_id = ? AND market = ?').run(p.payout, round.id, p.user_id, p.market);
-        if (p.payout) this.db.prepare('UPDATE wallets SET points = points + ? WHERE guild_id = ? AND user_id = ?').run(p.payout, round.guild_id, p.user_id);
+        if (p.payout) this.db.prepare('UPDATE wallets SET points = points + ? WHERE guild_id = ? AND user_id = ?').run(p.payout, GLOBAL_WALLET, p.user_id);
       }
       this.db.prepare('UPDATE bet_rounds SET status = ?, result = ?, outcome = ? WHERE id = ?').run(status, result, outcome, round.id);
       this.db.exec('COMMIT');
@@ -126,7 +128,7 @@ export class Repo {
       const res = this.db.prepare('INSERT OR IGNORE INTO bet_props (round_id, user_id, market, side, odds, amount, placed_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
         .run(p.round_id, p.user_id, p.market, p.side, p.odds, p.amount, p.placed_at);
       if (!res.changes) { this.db.exec('ROLLBACK'); return false; }
-      this.db.prepare('UPDATE wallets SET points = points - ? WHERE guild_id = ? AND user_id = ?').run(p.amount, guildId, p.user_id);
+      this.db.prepare('UPDATE wallets SET points = points - ? WHERE guild_id = ? AND user_id = ?').run(p.amount, GLOBAL_WALLET, p.user_id);
       this.db.exec('COMMIT');
       return true;
     } catch (e) {
@@ -139,12 +141,12 @@ export class Repo {
     return this.db.prepare(`
       SELECT * FROM (
         SELECT b.round_id, 'main' AS market, b.side, b.odds, b.amount, b.payout, b.placed_at, r.status, r.result, r.players, r.markets, r.outcome
-        FROM bets b JOIN bet_rounds r ON r.id = b.round_id WHERE r.guild_id = ? AND b.user_id = ?
+        FROM bets b JOIN bet_rounds r ON r.id = b.round_id WHERE b.user_id = ?
         UNION ALL
         SELECT p.round_id, p.market, p.side, p.odds, p.amount, p.payout, p.placed_at, r.status, r.result, r.players, r.markets, r.outcome
-        FROM bet_props p JOIN bet_rounds r ON r.id = p.round_id WHERE r.guild_id = ? AND p.user_id = ?
+        FROM bet_props p JOIN bet_rounds r ON r.id = p.round_id WHERE p.user_id = ?
       ) ORDER BY placed_at DESC LIMIT ?
-    `).all(guildId, userId, guildId, userId, limit) as {
+    `).all(userId, userId, limit) as {
       round_id: number; market: string; side: string; odds: number; amount: number; payout: number | null; placed_at: number;
       status: string; result: string | null; players: string; markets: string; outcome: string | null;
     }[];
@@ -163,20 +165,34 @@ export class Repo {
     return this.db.prepare(`
       SELECT r.puuid, b.side, COUNT(*) AS n
       FROM bets b JOIN bet_rounds r ON r.id = b.round_id
-      WHERE r.guild_id = ? AND b.user_id = ?
+      WHERE b.user_id = ?
       GROUP BY r.puuid, b.side ORDER BY n DESC
-    `).all(guildId, userId) as { puuid: string; side: 'win' | 'loss'; n: number }[];
+    `).all(userId) as { puuid: string; side: 'win' | 'loss'; n: number }[];
   }
   /** A wallet, created with `start` points on first use. */
   wallet(guildId: string, userId: string, start: number): number {
-    this.db.prepare('INSERT OR IGNORE INTO wallets (guild_id, user_id, points) VALUES (?, ?, ?)').run(guildId, userId, start);
-    return (this.db.prepare('SELECT points FROM wallets WHERE guild_id = ? AND user_id = ?').get(guildId, userId) as { points: number }).points;
+    void guildId; // points are per Discord user, shared across servers
+    this.db.prepare('INSERT OR IGNORE INTO wallets (guild_id, user_id, points) VALUES (?, ?, ?)').run(GLOBAL_WALLET, userId, start);
+    return (this.db.prepare('SELECT points FROM wallets WHERE guild_id = ? AND user_id = ?').get(GLOBAL_WALLET, userId) as { points: number }).points;
   }
   setWallet(guildId: string, userId: string, points: number) {
-    this.db.prepare('UPDATE wallets SET points = ? WHERE guild_id = ? AND user_id = ?').run(points, guildId, userId);
+    void guildId;
+    this.db.prepare('UPDATE wallets SET points = ? WHERE guild_id = ? AND user_id = ?').run(points, GLOBAL_WALLET, userId);
   }
   walletTop(guildId: string, limit: number) {
-    return this.db.prepare('SELECT user_id, points FROM wallets WHERE guild_id = ? ORDER BY points DESC, user_id LIMIT ?').all(guildId, limit) as { user_id: string; points: number }[];
+    // everyone who has bet in this server, by their (shared) balance
+    return this.db.prepare(`
+      SELECT w.user_id, w.points FROM wallets w
+      WHERE w.guild_id = ? AND w.user_id IN (
+        SELECT b.user_id FROM bets b JOIN bet_rounds r ON r.id = b.round_id WHERE r.guild_id = ?
+        UNION SELECT p.user_id FROM bet_props p JOIN bet_rounds r ON r.id = p.round_id WHERE r.guild_id = ?
+      )
+      ORDER BY w.points DESC, w.user_id LIMIT ?
+    `).all(GLOBAL_WALLET, guildId, guildId, limit) as { user_id: string; points: number }[];
+  }
+  /** Richest anywhere (shared balances). */
+  walletTopGlobal(limit: number) {
+    return this.db.prepare('SELECT user_id, points FROM wallets WHERE guild_id = ? ORDER BY points DESC, user_id LIMIT ?').all(GLOBAL_WALLET, limit) as { user_id: string; points: number }[];
   }
   /** Settled bets of one user in one server: won, lost and net. */
   betRecord(guildId: string, userId: string) {
@@ -189,8 +205,8 @@ export class Repo {
         UNION ALL
         SELECT p.payout, p.amount, p.round_id FROM bet_props p WHERE p.user_id = ?
       ) x JOIN bet_rounds r ON r.id = x.round_id
-      WHERE r.guild_id = ? AND r.status = 'settled' AND x.payout IS NOT NULL
-    `).get(userId, userId, guildId) as { won: number; lost: number; net: number };
+      WHERE r.status = 'settled' AND x.payout IS NOT NULL
+    `).get(userId, userId) as { won: number; lost: number; net: number };
   }
   // ---- in-house 5v5 ----
   /** The 5v5 list (with player info), pool members flagged. */
