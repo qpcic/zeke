@@ -273,6 +273,10 @@ export const MIGRATIONS: string[] = [
   -- the bet post's "played with / against" lines (shown while the game runs)
   ALTER TABLE bet_rounds ADD COLUMN history TEXT;
   `,
+  /* 19 */ `
+  -- when the stored Riot ID was last confirmed (a game or account-v1): older games can't undo a rename
+  ALTER TABLE players ADD COLUMN name_seen_at INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 export type DB = DatabaseSync;

@@ -330,6 +330,12 @@ export function createPrefixHandler(
           }
           return;
         }
+        case 'names':
+        case 'renames': {
+          const n = await service.refreshNames();
+          await send({ title: 'Riot IDs refreshed', color: COLORS.info, description: n ? `${n} account${n === 1 ? '' : 's'} renamed.` : 'No name changes.' });
+          return;
+        }
         case 'health':
         case 'status': {
           await send(healthEmbed(service, msg.client, { dbPath: config.dbPath, pollIntervalSec: config.pollIntervalSec }));
@@ -414,6 +420,7 @@ export function createPrefixHandler(
               `\`${prefix}admin links [page]\` Discord → Riot links (10 per page)`,
               `\`${prefix}admin globallb [daily|weekly] [solo|flex|5s]\` leaderboard of every account`,
               `\`${prefix}admin remove <Name#TAG> [confirm]\` delete an account's games and links`,
+              `\`${prefix}admin names\` check every linked/tracked account for a new Riot ID now (renames are also picked up from games)`,
               `\`${prefix}admin 5v5\` in-house 5v5s: list, pool, team generator (tryhard / random / offrole)`,
             ].join('\n'),
             color: COLORS.info,

@@ -222,6 +222,7 @@ export class Repo {
       VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(puuid) DO UPDATE SET platform = excluded.platform, game_name = excluded.game_name, tag_line = excluded.tag_line
     `).run(p.puuid, p.platform, p.gameName, p.tagLine, p.lastMatchCheck, this.now());
+    this.db.prepare('UPDATE players SET name_seen_at = ? WHERE puuid = ?').run(this.now(), p.puuid); // account-v1 is current
   }
   getPlayer(puuid: string) {
     return this.db.prepare('SELECT * FROM players WHERE puuid = ?').get(puuid) as PlayerRow | undefined;
@@ -313,7 +314,7 @@ export class Repo {
     this.db.prepare('UPDATE players SET last_game_at = MAX(last_game_at, ?) WHERE puuid = ?').run(gameEndMs, puuid);
   }
   renamePlayer(puuid: string, gameName: string, tagLine: string) {
-    this.db.prepare('UPDATE players SET game_name = ?, tag_line = ? WHERE puuid = ?').run(gameName, tagLine, puuid);
+    this.db.prepare('UPDATE players SET game_name = ?, tag_line = ?, name_seen_at = ? WHERE puuid = ?').run(gameName, tagLine, this.now(), puuid);
   }
   setLastMatchCheck(puuid: string, epochSec: number) {
     this.db.prepare('UPDATE players SET last_match_check = ? WHERE puuid = ?').run(epochSec, puuid);
@@ -446,6 +447,28 @@ export class Repo {
   cacheMatch(m: MatchDto) {
     this.db.prepare('INSERT INTO match_cache (match_id, json, fetched_at) VALUES (?, ?, ?) ON CONFLICT(match_id) DO UPDATE SET json = excluded.json, fetched_at = excluded.fetched_at')
       .run(m.metadata.matchId, JSON.stringify(m), this.now());
+    this.namesFromMatch(m);
+  }
+  /**
+   * Renames for free: every game carries each player's Riot ID at the time. Known players
+   * take the name from the newest game seen, so an old game fetched later can't undo a rename.
+   */
+  namesFromMatch(m: MatchDto): { puuid: string; from: string; to: string }[] {
+    const at = m.info.gameEndTimestamp ?? m.info.gameStartTimestamp ?? 0;
+    const out: { puuid: string; from: string; to: string }[] = [];
+    for (const p of m.info.participants) {
+      if (!p.puuid || !p.riotIdGameName || !p.riotIdTagline) continue;
+      const row = this.db.prepare('SELECT game_name, tag_line, name_seen_at FROM players WHERE puuid = ?').get(p.puuid) as { game_name: string; tag_line: string; name_seen_at: number } | undefined;
+      if (!row || at <= row.name_seen_at) continue;
+      const changed = row.game_name !== p.riotIdGameName || row.tag_line !== p.riotIdTagline;
+      this.db.prepare('UPDATE players SET game_name = ?, tag_line = ?, name_seen_at = ? WHERE puuid = ?').run(p.riotIdGameName, p.riotIdTagline, at, p.puuid);
+      if (changed) out.push({ puuid: p.puuid, from: `${row.game_name}#${row.tag_line}`, to: `${p.riotIdGameName}#${p.riotIdTagline}` });
+    }
+    return out;
+  }
+  /** Linked or tracked accounts (the ones worth an account-v1 name check). */
+  anchoredPlayers() {
+    return this.db.prepare('SELECT * FROM players WHERE puuid IN (SELECT puuid FROM tracked UNION SELECT puuid FROM links) ORDER BY created_at').all() as unknown as PlayerRow[];
   }
   /** Cached match only if fetched at/after `since` (older copies carry PUUIDs from a previous API key). */
   getCachedMatchSince(matchId: string, since: number): MatchDto | null {

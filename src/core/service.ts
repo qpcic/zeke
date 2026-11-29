@@ -2046,11 +2046,22 @@ export class Service {
     }
   }
 
-  /** Refresh Riot IDs (players rename). Cheap: one account-v1 call per player. */
+  /** Daily name check, remembered across restarts (deploys used to reset the clock, so it never ran). */
+  async refreshNamesIfDue(everyMs = 24 * 3_600_000): Promise<number | null> {
+    const last = Number(this.repo.getKv('names_refreshed_at') ?? 0);
+    if (this.now() - last < everyMs) return null;
+    return this.refreshNames();
+  }
+
+  /**
+   * Refresh Riot IDs of linked and tracked accounts (one account-v1 call each). Games already
+   * pick renames up for free; this catches people who haven't played since.
+   */
   async refreshNames(): Promise<number> {
     let changed = 0;
-    for (const p of this.repo.activePlayers()) {
-      const a = await this.riot.getAccountByPuuid(p.platform as Platform, p.puuid);
+    this.repo.setKv('names_refreshed_at', String(this.now()));
+    for (const p of this.repo.anchoredPlayers()) {
+      const a = await this.riot.getAccountByPuuid(p.platform as Platform, p.puuid).catch(() => null);
       if (a?.gameName && a.tagLine && (a.gameName !== p.game_name || a.tagLine !== p.tag_line)) {
         this.log(`rename: ${p.game_name}#${p.tag_line} -> ${a.gameName}#${a.tagLine}`);
         this.repo.renamePlayer(p.puuid, a.gameName, a.tagLine);

@@ -114,11 +114,11 @@ async function lpLoop() {
   lpTimer = setTimeout(lpLoop, config.lpCheckSec * 1000);
 }
 
-let lastNameRefresh = Date.now();
+// Riot ID changes: games pick them up as they come in; once a day account-v1 checks the rest.
 const renamer = setInterval(() => {
-  if (Date.now() - lastNameRefresh < 24 * 3600_000) return;
-  lastNameRefresh = Date.now();
-  service.refreshNames().catch((e) => log(`name refresh failed: ${(e as Error).message}`));
+  service.refreshNamesIfDue()
+    .then((n) => { if (n) log(`name refresh: ${n} renamed`); })
+    .catch((e) => log(`name refresh failed: ${(e as Error).message}`));
 }, 3600_000);
 
 async function shutdown() {
