@@ -300,6 +300,13 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (round_id, user_id, market)
   );
   `,
+  /* 22 */ `
+  -- bet points follow the Discord user across servers: one wallet each, keeping what they won or
+  -- lost everywhere (1000 start + the net of every server's wallet, never below 0)
+  INSERT INTO wallets (guild_id, user_id, points)
+    SELECT '*', user_id, MAX(0, 1000 + SUM(points - 1000)) FROM wallets WHERE guild_id <> '*' GROUP BY user_id;
+  DELETE FROM wallets WHERE guild_id <> '*';
+  `,
 ];
 
 export type DB = DatabaseSync;

@@ -12,7 +12,8 @@ import type { LogPoster, Reply } from './service.ts';
  * with Win / Lose buttons and prop bets. Win / Lose odds come from the ranks of the two teams;
  * props are over/under lines from the player's recent games. Bets close BET_WINDOW_MS after the
  * post; a remake refunds.
- * Points are per server and not real: everyone starts with START_POINTS, and anyone who drops
+ * Points belong to the Discord user (shared by every server) and aren't real: everyone starts
+ * with START_POINTS, and anyone who drops
  * below BAILOUT_BELOW gets topped back up to BAILOUT_TO before their next bet.
  */
 export const START_POINTS = 1000;
@@ -291,6 +292,7 @@ export class Bets {
     const pts = this.balance(guildId, targetId);
     const rec = this.repo.betRecord(guildId, targetId);
     const top = this.repo.walletTop(guildId, 10);
+
     const medal = ['🥇', '🥈', '🥉'];
     const you = targetId === userId;
     return {
@@ -299,10 +301,10 @@ export class Bets {
         color: 0xf5c542,
         description: `${you ? 'You have' : `<@${targetId}> has`} **${pts.toLocaleString('en-US')}** points` +
           (rec.won + rec.lost ? ` · ${rec.won}W ${rec.lost}L in bets · ${rec.net >= 0 ? '+' : ''}${rec.net.toLocaleString('en-US')} net` : ' · no bets settled yet'),
-        fields: top.length
-          ? [{ name: 'Richest in this server', value: top.map((t, i) => `${medal[i] ?? `\`${i + 1}.\``} <@${t.user_id}> · ${t.points.toLocaleString('en-US')}`).join('\n'), inline: false }]
-          : [],
-        footer: { text: `Odds depend on the matchup · everyone starts with ${START_POINTS} · points aren't real · /bethistory` },
+        fields: [
+          ...(top.length ? [{ name: 'Richest bettors in this server', value: top.map((t, i) => `${medal[i] ?? `\`${i + 1}.\``} <@${t.user_id}> · ${t.points.toLocaleString('en-US')}`).join('\n'), inline: false }] : []),
+        ],
+        footer: { text: `Your points are the same in every server · odds depend on the matchup · everyone starts with ${START_POINTS} · /bethistory` },
       },
       files: [],
     };
