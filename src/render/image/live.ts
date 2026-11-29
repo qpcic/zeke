@@ -1,6 +1,7 @@
 import type { AssetSource, StaticData } from '../../assets/ddragon.ts';
 import { championName } from '../../assets/ddragon.ts';
-import { formatTierDiv, type Rank } from '../../core/rank.ts';
+import { absoluteLp, formatRank, formatTierDiv, type Rank } from '../../core/rank.ts';
+import { rankAt, TIER_COLOR } from './lpGraph.ts';
 import { C, createCanvas, decode, ensureFonts, fit, font, icon, rounded, trimTransparent, type Image, type SKRSContext2D } from './canvas.ts';
 
 /**
@@ -126,7 +127,7 @@ export async function renderLive(d: LiveData, assets: AssetSource): Promise<Buff
   teams.forEach((team, i) => {
     if (i) y += GAP;
     const teamId = team[0]!.teamId as 100 | 200;
-    drawTeamHeader(ctx, y, teamId, d.bans.filter((b) => b.teamId === teamId), icons, sd);
+    drawTeamHeader(ctx, y, teamId, d.bans.filter((b) => b.teamId === teamId), icons, sd, teamAverage(team));
     y += TEAM_H;
     for (const p of team) {
       drawRow(ctx, y, p, icons, sd);
@@ -136,13 +137,42 @@ export async function renderLive(d: LiveData, assets: AssetSource): Promise<Buff
   return canvas.encode('png');
 }
 
-function drawTeamHeader(ctx: SKRSContext2D, y: number, teamId: 100 | 200, bans: { championId: number }[], icons: Icons, sd: StaticData | null) {
+/**
+ * A team's average rank in the queue being played: "avg Emerald II 40 LP · 4 ranked".
+ * Unranked and hidden players are left out; null when nobody is ranked.
+ */
+export function teamAverage(team: LivePlayer[]): { rank: Rank; ranked: number } | null {
+  const vals = team.map((p) => {
+    if (!p.rank) return null;
+    try { return absoluteLp(p.rank); } catch { return null; }
+  }).filter((v): v is number => v !== null);
+  if (!vals.length) return null;
+  return { rank: rankAt(Math.round(vals.reduce((s, v) => s + v, 0) / vals.length)) as Rank, ranked: vals.length };
+}
+
+function drawTeamHeader(ctx: SKRSContext2D, y: number, teamId: 100 | 200, bans: { championId: number }[], icons: Icons, sd: StaticData | null, avg: ReturnType<typeof teamAverage>) {
   ctx.fillStyle = teamId === 100 ? C.blue : C.red;
   rounded(ctx, PAD, y, W - 2 * PAD, TEAM_H, 8);
   ctx.fill();
   ctx.fillStyle = teamId === 100 ? C.blueAccent : C.redAccent;
   ctx.font = font(700, 16);
-  ctx.fillText(`${teamId === 100 ? 'BLUE' : 'RED'} TEAM`, PAD + 12, y + 26);
+  const label = `${teamId === 100 ? 'BLUE' : 'RED'} TEAM`;
+  ctx.fillText(label, PAD + 12, y + 26);
+  if (avg) {
+    const lx = PAD + 12 + ctx.measureText(label).width + 14;
+    ctx.font = font(600, 14);
+    ctx.fillStyle = C.sub;
+    ctx.fillText('avg', lx, y + 26);
+    const ax = lx + ctx.measureText('avg ').width;
+    ctx.fillStyle = TIER_COLOR[avg.rank.tier] ?? C.text;
+    ctx.font = font(700, 14);
+    const txt = formatRank(avg.rank);
+    ctx.fillText(txt, ax, y + 26);
+    const tw = ctx.measureText(txt).width;
+    ctx.fillStyle = C.faint;
+    ctx.font = font(400, 12);
+    if (avg.ranked < 5) ctx.fillText(`${avg.ranked}/5 ranked`, ax + tw + 8, y + 26);
+  }
 
   const shown = bans.filter((b) => b.championId > 0);
   if (!shown.length) return;

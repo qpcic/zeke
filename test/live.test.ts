@@ -121,3 +121,11 @@ test('next division and wins needed', async () => {
   assert.deepEqual(winsToNext({ tier: 'EMERALD', division: 'I', lp: 40 }, [20, 22, 18]), { wins: 3, next: { tier: 'DIAMOND', division: 'IV' } });
   assert.equal(winsToNext({ tier: 'EMERALD', division: 'I', lp: 40 }, [20]), null, 'needs 2+ recorded wins');
 });
+
+test('/live: team average rank, unranked left out', async () => {
+  const { teamAverage } = await import('../src/render/image/live.ts');
+  const p = (tier: string | null, division = 'II', lp = 0) => ({ rank: tier ? { tier, division, lp, wins: 1, losses: 1 } : null }) as never;
+  // Emerald II 0 (2200) + Diamond II 0 (2600) → 2400 = Diamond IV 0
+  assert.deepEqual(teamAverage([p('EMERALD'), p('DIAMOND'), p(null)]), { rank: { tier: 'DIAMOND', division: 'IV', lp: 0 }, ranked: 2 });
+  assert.equal(teamAverage([p(null), p(null)]), null);
+});
