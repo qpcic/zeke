@@ -89,6 +89,12 @@ export class MockRiot {
     return a;
   }
 
+  /** The player changed their Riot ID (account-v1 answers with the new one). */
+  renameAccount(puuid: string, gameName: string, tagLine: string) {
+    const a = this.accounts.get(puuid);
+    if (a) Object.assign(a, { gameName, tagLine });
+  }
+
   /** Simulate a finished game that ended "now". */
   /** Put accounts into a live game (others are filled with random/hidden players). Returns the game. */
   startLive(o: { players: { puuid: string; team: 100 | 200; championId: number }[]; startedAt?: number; queueId?: number; hidden?: number }): CurrentGameInfo {
