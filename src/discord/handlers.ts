@@ -159,7 +159,7 @@ export function createInteractionHandler(service: Service, log: (m: string) => v
       }
       return;
     }
-    if ((i.isButton() || i.isModalSubmit()) && i.customId.startsWith(BET_PREFIX)) {
+    if ((i.isButton() || i.isModalSubmit() || i.isStringSelectMenu()) && i.customId.startsWith(BET_PREFIX)) {
       await onBetComponent(service, i, log, cmdLog);
       return;
     }

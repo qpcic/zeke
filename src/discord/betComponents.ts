@@ -1,5 +1,5 @@
-import { MessageFlags, type ButtonInteraction, type ModalSubmitInteraction } from 'discord.js';
-import { BET_PREFIX, BetError } from '../core/bets.ts';
+import { MessageFlags, type ButtonInteraction, type ModalSubmitInteraction, type StringSelectMenuInteraction } from 'discord.js';
+import { BET_PREFIX, BetError, fmtOdds } from '../core/bets.ts';
 import type { Service } from '../core/service.ts';
 import type { CommandLogger } from './commandLog.ts';
 import { editPayload, payload } from './handlers.ts';
@@ -7,7 +7,23 @@ import { editPayload, payload } from './handlers.ts';
 /**
  * Bet buttons on a round post: Win / Lose open a modal for the amount, My points answers privately.
  * Custom ids: bet:w:<round> / bet:l:<round> / bet:p:<round>, modal bet:m:<w|l>:<round>.
+ * Props: menu bet:prop:<round> (value <market>:<side>), modal bet:pm:<round>:<market>:<side>.
  */
+export function propModal(roundId: number, market: string, side: string, label: string, odds: number, balance: number) {
+  return {
+    title: 'Prop bet',
+    custom_id: `${BET_PREFIX}pm:${roundId}:${market}:${side}`,
+    components: [{
+      type: 1,
+      components: [{
+        type: 4, custom_id: 'amount', style: 1, required: true, max_length: 12,
+        label: `Points (you have ${balance.toLocaleString('en-US')})`.slice(0, 45),
+        placeholder: `${label} · pays ${fmtOdds(odds)}`.slice(0, 100),
+        value: String(Math.min(100, Math.max(1, balance))),
+      }],
+    }],
+  };
+}
 export function betModal(side: 'w' | 'l', roundId: number, balance: number) {
   return {
     title: side === 'w' ? 'Bet on a win' : 'Bet on a loss',
@@ -24,7 +40,7 @@ export function betModal(side: 'w' | 'l', roundId: number, balance: number) {
   };
 }
 
-export async function onBetComponent(service: Service, i: ButtonInteraction | ModalSubmitInteraction, log: (m: string) => void, cmdLog?: CommandLogger) {
+export async function onBetComponent(service: Service, i: ButtonInteraction | ModalSubmitInteraction | StringSelectMenuInteraction, log: (m: string) => void, cmdLog?: CommandLogger) {
   const parts = i.customId.slice(BET_PREFIX.length).split(':');
   const guildId = i.guildId;
   const started = Date.now();
@@ -34,6 +50,14 @@ export async function onBetComponent(service: Service, i: ButtonInteraction | Mo
   });
   if (!guildId) return;
   try {
+    if (i.isStringSelectMenu()) {
+      // bet:prop:<round>, value <market>:<side> → amount box
+      const id = Number(parts[1]);
+      const [market, side] = (i.values[0] ?? '').split(':');
+      const info = service.bets.propInfo(id, market!, side!);
+      await i.showModal(propModal(id, market!, side!, info.label, info.odds, service.bets.balance(guildId, i.user.id)));
+      return;
+    }
     if (i.isButton()) {
       const [kind, id] = parts;
       if (kind === 'p') {
@@ -43,6 +67,17 @@ export async function onBetComponent(service: Service, i: ButtonInteraction | Mo
       if (kind === 'w' || kind === 'l') {
         await i.showModal(betModal(kind, Number(id), service.bets.balance(guildId, i.user.id)));
       }
+      return;
+    }
+    if (parts[0] === 'pm') {
+      // modal: bet:pm:<round>:<market>:<side>
+      const [, id, market, side] = parts;
+      const amount = i.fields.getTextInputValue('amount');
+      const r = service.bets.placeProp(Number(id), i.user.id, market!, side!, amount);
+      if (i.isFromMessage()) await i.update(editPayload(r.reply));
+      else await i.deferUpdate();
+      await i.followUp({ content: r.note, flags: MessageFlags.Ephemeral });
+      audit(`prop ${market} ${side} ${amount} on round ${id}`);
       return;
     }
     // modal: bet:m:<w|l>:<round>

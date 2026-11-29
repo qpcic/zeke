@@ -10,8 +10,10 @@ export interface BetRoundRow {
   id: number; guild_id: string; match_id: string; puuid: string; team_id: number; queue_id: number;
   players: string; opponents: string; channel_id: string; message_id: string | null;
   opened_at: number; closes_at: number; status: 'open' | 'locked' | 'settled' | 'void'; result: 'win' | 'loss' | 'remake' | null; has_draft: number; participants: string; history?: string | null;
+  win_odds: number; loss_odds: number; markets: string; outcome?: string | null;
 }
-export interface BetRow { round_id: number; user_id: string; side: 'win' | 'loss'; amount: number; payout: number | null; placed_at: number }
+export interface BetRow { round_id: number; user_id: string; side: 'win' | 'loss'; amount: number; payout: number | null; placed_at: number; odds: number }
+export interface PropRow { round_id: number; user_id: string; market: string; side: string; odds: number; amount: number; payout: number | null; placed_at: number }
 export interface PlayerRow {
   puuid: string; platform: Platform; game_name: string; tag_line: string;
   last_match_check: number; last_rank_check: number; created_at: number;
@@ -50,7 +52,7 @@ export class Repo {
   }
 
   // ---- bets ----
-  createBetRound(r: Omit<BetRoundRow, 'id' | 'message_id' | 'status' | 'result' | 'has_draft'>): number | null {
+  createBetRound(r: Omit<BetRoundRow, 'id' | 'message_id' | 'status' | 'result' | 'has_draft' | 'win_odds' | 'loss_odds' | 'markets' | 'outcome'>): number | null {
     const res = this.db.prepare(`INSERT OR IGNORE INTO bet_rounds (guild_id, match_id, puuid, team_id, queue_id, players, opponents, participants, channel_id, opened_at, closes_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(r.guild_id, r.match_id, r.puuid, r.team_id, r.queue_id, r.players, r.opponents, r.participants, r.channel_id, r.opened_at, r.closes_at);
     return res.changes ? Number(res.lastInsertRowid) : null;
@@ -79,10 +81,10 @@ export class Repo {
     return this.db.prepare('SELECT * FROM bets WHERE round_id = ? AND user_id = ?').get(roundId, userId) as BetRow | undefined;
   }
   /** Take the stake and record the bet in one go. False if they already bet on this round. */
-  placeBet(guildId: string, roundId: number, userId: string, side: 'win' | 'loss', amount: number, at: number): boolean {
+  placeBet(guildId: string, roundId: number, userId: string, side: 'win' | 'loss', amount: number, at: number, odds = 2): boolean {
     this.db.exec('BEGIN');
     try {
-      const res = this.db.prepare('INSERT OR IGNORE INTO bets (round_id, user_id, side, amount, placed_at) VALUES (?, ?, ?, ?, ?)').run(roundId, userId, side, amount, at);
+      const res = this.db.prepare('INSERT OR IGNORE INTO bets (round_id, user_id, side, amount, placed_at, odds) VALUES (?, ?, ?, ?, ?, ?)').run(roundId, userId, side, amount, at, odds);
       if (!res.changes) { this.db.exec('ROLLBACK'); return false; }
       this.db.prepare('UPDATE wallets SET points = points - ? WHERE guild_id = ? AND user_id = ?').run(amount, guildId, userId);
       this.db.exec('COMMIT');
@@ -93,19 +95,77 @@ export class Repo {
     }
   }
   /** Pay out a round: each bet's payout is credited and recorded; the round gets its final status. */
-  settleBetRound(round: BetRoundRow, payouts: Map<string, number>, status: 'settled' | 'void', result: BetRoundRow['result']) {
+  settleBetRound(round: BetRoundRow, payouts: Map<string, number>, status: 'settled' | 'void', result: BetRoundRow['result'], props: { user_id: string; market: string; payout: number }[] = [], outcome: string | null = null) {
     this.db.exec('BEGIN');
     try {
       for (const [userId, payout] of payouts) {
         this.db.prepare('UPDATE bets SET payout = ? WHERE round_id = ? AND user_id = ?').run(payout, round.id, userId);
         if (payout) this.db.prepare('UPDATE wallets SET points = points + ? WHERE guild_id = ? AND user_id = ?').run(payout, round.guild_id, userId);
       }
-      this.db.prepare('UPDATE bet_rounds SET status = ?, result = ? WHERE id = ?').run(status, result, round.id);
+      for (const p of props) {
+        this.db.prepare('UPDATE bet_props SET payout = ? WHERE round_id = ? AND user_id = ? AND market = ?').run(p.payout, round.id, p.user_id, p.market);
+        if (p.payout) this.db.prepare('UPDATE wallets SET points = points + ? WHERE guild_id = ? AND user_id = ?').run(p.payout, round.guild_id, p.user_id);
+      }
+      this.db.prepare('UPDATE bet_rounds SET status = ?, result = ?, outcome = ? WHERE id = ?').run(status, result, outcome, round.id);
       this.db.exec('COMMIT');
     } catch (e) {
       this.db.exec('ROLLBACK');
       throw e;
     }
+  }
+  setBetRoundOdds(id: number, winOdds: number, lossOdds: number, markets: string) {
+    this.db.prepare('UPDATE bet_rounds SET win_odds = ?, loss_odds = ?, markets = ? WHERE id = ?').run(winOdds, lossOdds, markets, id);
+  }
+  propsFor(roundId: number) {
+    return this.db.prepare('SELECT * FROM bet_props WHERE round_id = ? ORDER BY placed_at').all(roundId) as unknown as PropRow[];
+  }
+  /** Take the stake and record a prop bet. False if they already bet on this market. */
+  placeProp(guildId: string, p: Omit<PropRow, 'payout'>): boolean {
+    this.db.exec('BEGIN');
+    try {
+      const res = this.db.prepare('INSERT OR IGNORE INTO bet_props (round_id, user_id, market, side, odds, amount, placed_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(p.round_id, p.user_id, p.market, p.side, p.odds, p.amount, p.placed_at);
+      if (!res.changes) { this.db.exec('ROLLBACK'); return false; }
+      this.db.prepare('UPDATE wallets SET points = points - ? WHERE guild_id = ? AND user_id = ?').run(p.amount, guildId, p.user_id);
+      this.db.exec('COMMIT');
+      return true;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+  /** One user's bets in a server, newest first: main bets and props, with their round. */
+  betHistory(guildId: string, userId: string, limit: number) {
+    return this.db.prepare(`
+      SELECT * FROM (
+        SELECT b.round_id, 'main' AS market, b.side, b.odds, b.amount, b.payout, b.placed_at, r.status, r.result, r.players, r.markets, r.outcome
+        FROM bets b JOIN bet_rounds r ON r.id = b.round_id WHERE r.guild_id = ? AND b.user_id = ?
+        UNION ALL
+        SELECT p.round_id, p.market, p.side, p.odds, p.amount, p.payout, p.placed_at, r.status, r.result, r.players, r.markets, r.outcome
+        FROM bet_props p JOIN bet_rounds r ON r.id = p.round_id WHERE r.guild_id = ? AND p.user_id = ?
+      ) ORDER BY placed_at DESC LIMIT ?
+    `).all(guildId, userId, guildId, userId, limit) as {
+      round_id: number; market: string; side: string; odds: number; amount: number; payout: number | null; placed_at: number;
+      status: string; result: string | null; players: string; markets: string; outcome: string | null;
+    }[];
+  }
+  /** Who bet on (win) and against (loss) a player's games most, in one server (main bets). */
+  fanStats(guildId: string, puuid: string) {
+    return this.db.prepare(`
+      SELECT b.user_id, b.side, COUNT(*) AS n, SUM(b.amount) AS pts
+      FROM bets b JOIN bet_rounds r ON r.id = b.round_id
+      WHERE r.guild_id = ? AND r.puuid = ?
+      GROUP BY b.user_id, b.side ORDER BY n DESC, pts DESC
+    `).all(guildId, puuid) as { user_id: string; side: 'win' | 'loss'; n: number; pts: number }[];
+  }
+  /** A user's favourite players to bet on / against (by focus player of the round). */
+  userFanOf(guildId: string, userId: string) {
+    return this.db.prepare(`
+      SELECT r.puuid, b.side, COUNT(*) AS n
+      FROM bets b JOIN bet_rounds r ON r.id = b.round_id
+      WHERE r.guild_id = ? AND b.user_id = ?
+      GROUP BY r.puuid, b.side ORDER BY n DESC
+    `).all(guildId, userId) as { puuid: string; side: 'win' | 'loss'; n: number }[];
   }
   /** A wallet, created with `start` points on first use. */
   wallet(guildId: string, userId: string, start: number): number {
@@ -121,12 +181,16 @@ export class Repo {
   /** Settled bets of one user in one server: won, lost and net. */
   betRecord(guildId: string, userId: string) {
     return this.db.prepare(`
-      SELECT COUNT(*) FILTER (WHERE b.payout > b.amount) AS won,
-             COUNT(*) FILTER (WHERE b.payout = 0) AS lost,
-             COALESCE(SUM(b.payout - b.amount), 0) AS net
-      FROM bets b JOIN bet_rounds r ON r.id = b.round_id
-      WHERE r.guild_id = ? AND b.user_id = ? AND r.status = 'settled' AND b.payout IS NOT NULL
-    `).get(guildId, userId) as { won: number; lost: number; net: number };
+      SELECT COUNT(*) FILTER (WHERE x.payout > x.amount) AS won,
+             COUNT(*) FILTER (WHERE x.payout = 0) AS lost,
+             COALESCE(SUM(x.payout - x.amount), 0) AS net
+      FROM (
+        SELECT b.payout, b.amount, b.round_id FROM bets b WHERE b.user_id = ?
+        UNION ALL
+        SELECT p.payout, p.amount, p.round_id FROM bet_props p WHERE p.user_id = ?
+      ) x JOIN bet_rounds r ON r.id = x.round_id
+      WHERE r.guild_id = ? AND r.status = 'settled' AND x.payout IS NOT NULL
+    `).get(userId, userId, guildId) as { won: number; lost: number; net: number };
   }
   // ---- in-house 5v5 ----
   /** The 5v5 list (with player info), pool members flagged. */

@@ -53,6 +53,7 @@ export interface ParticipantDto {
   gameEndedInEarlySurrender: boolean;
   gameEndedInSurrender: boolean;
   pentaKills: number;
+  firstBloodKill?: boolean;
   quadraKills: number;
   tripleKills: number;
   doubleKills: number;

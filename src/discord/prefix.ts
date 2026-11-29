@@ -33,6 +33,7 @@ const ALIASES: Record<string, CommandName> = {
   log: 'log', gamelog: 'log',
   bets: 'bets', betting: 'bets',
   points: 'points', pts: 'points', bal: 'points', balance: 'points', wallet: 'points',
+  bethistory: 'bethistory', bh: 'bethistory', mybets: 'bethistory', betlog: 'bethistory',
   server: 'server', serverinfo: 'server', settings: 'server',
   live: 'live', lg: 'live', ingame: 'live', spectate: 'live', game: 'live',
   graph: 'graph', g: 'graph',

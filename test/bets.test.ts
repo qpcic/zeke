@@ -53,9 +53,9 @@ test('bets: round opens when a tracked player is in a ranked game, locks, pays 2
   service.bets.place(roundId, 'u4', 'win', '200');
   service.bets.place(roundId, 'u2', 'loss', 'half');
   const r3 = service.bets.place(roundId, 'u3', 'win', 'all');
-  assert.match(r3.note, /Bet \*\*1000\*\* on \*\*Win\*\*\. 0 points left/);
+  assert.match(r3.note, /Bet \*\*1000\*\* on \*\*Win\*\* at 2× \(pays 2000\)\. 0 points left/);
   assert.throws(() => service.bets.place(roundId, 'u2', 'win', '5'), /already bet/);
-  assert.match(JSON.stringify(r3.reply.embed.fields), /Win · 1200 pts.*Lose · 500 pts/);
+  assert.match(JSON.stringify(r3.reply.embed.fields), /Win 2× · 1200 pts.*Lose 2× · 500 pts/);
   assert.equal(r3.reply.embed.image?.url, 'attachment://draft.png', 'a bet keeps the draft');
   assert.equal('files' in editPayload(r3.reply), false, 'button update leaves attachments alone');
   assert.equal(service.bets.balance('g1', 'owner'), 1000, 'blocked bets cost nothing');
@@ -165,4 +165,71 @@ test('bets: games spotted late get no round', async () => {
   clock.advance(2 * MIN);
   await service.tick();
   assert.equal(msgs.size, 0);
+});
+
+test('bets: odds from the teams\' ranks; props settle from the game; history and fans', async () => {
+  const { mock, service, clock } = setup();
+  const rank = (tier: string) => [{ queueType: 'RANKED_SOLO_5x5', tier, rank: 'II', lp: 50, wins: 10, losses: 10 }];
+  const star = mock.addAccount('Star', 'EUW', 'EUW1', rank('GOLD'));
+  const mates = [0, 1, 2, 3].map((i) => mock.addAccount(`Mate${i}`, 'EUW', 'EUW1', rank('GOLD')));
+  const foes = [0, 1, 2, 3, 4].map((i) => mock.addAccount(`Foe${i}`, 'EUW', 'EUW1', rank('DIAMOND')));
+  await service.addPlayer('g1', 'EUW', 'Star#EUW');
+  for (const [u, n] of [['f1', 'Fan One'], ['f2', 'Fan Two']] as const) {
+    mock.addAccount(n, 'EUW', 'EUW1', rank('GOLD'));
+    await service.linkUser(u, 'EUW', `${n}#EUW`);
+  }
+  const { poster, msgs } = fakePoster();
+  service.setLogPoster(poster);
+  service.setBetChannel('g1', '777');
+  // a few past games: prop lines come from Star's averages (8 kills, 3 deaths)
+  for (let g = 0; g < 4; g++) {
+    clock.advance(40 * MIN);
+    mock.play({ players: [{ puuid: star.puuid, team: 100 }], winner: 100, durationSec: 1800, stats: { kills: 8, deaths: 3 } });
+    await service.tick();
+  }
+
+  const game = mock.startLive({ players: [
+    { puuid: star.puuid, team: 100, championId: 1 }, ...mates.map((m) => ({ puuid: m.puuid, team: 100 as const, championId: 2 })),
+    ...foes.map((f) => ({ puuid: f.puuid, team: 200 as const, championId: 3 })),
+  ] });
+  clock.advance(2 * MIN);
+  await service.tick();
+  const round = [...msgs.values()].find((m) => m.channelId === '777')!;
+  const buttons = (round.reply.components![0] as any).components as { label: string; custom_id: string }[];
+  // Gold vs Diamond: Star's team is the underdog
+  assert.match(buttons[0]!.label, /^Bet Win (3\.\d+|4)×$/);
+  assert.match(buttons[1]!.label, /^Bet Lose 1\.\d+×$/);
+  assert.match(round.reply.embed.description!, /underdog/);
+  const id = Number(buttons[0]!.custom_id.split(':')[2]);
+  const menu = (round.reply.components![1] as any).components[0] as { custom_id: string; options: { label: string; value: string }[] };
+  assert.equal(menu.custom_id, `bet:prop:${id}`);
+  assert.ok(menu.options.some((o) => o.value === 'kills:over' && /Star over 8\.5 kills · 1\.9×/.test(o.label)), JSON.stringify(menu.options));
+  assert.ok(menu.options.some((o) => o.value === 'deaths:under' && /3\.5 deaths/.test(o.label)));
+
+  service.bets.place(id, 'f1', 'win', '100');
+  const p1 = service.bets.placeProp(id, 'f1', 'kills', 'over', '100');
+  assert.match(p1.note, /Star over 8\.5 kills\*\* at 1\.9× \(pays 190\)/);
+  service.bets.placeProp(id, 'f1', 'fb', 'yes', '50');
+  service.bets.placeProp(id, 'f2', 'time', 'under', '200');
+  assert.throws(() => service.bets.placeProp(id, 'f1', 'kills', 'under', '10'), /already took that prop/);
+
+  // Star goes 11/2 with first blood in a 25 minute win
+  mock.endLive(star.puuid);
+  mock.play({
+    matchId: `EUW1_${game.gameId}`, players: [{ puuid: star.puuid, team: 100 }], winner: 100, durationSec: 1500,
+    stats: { kills: 11, deaths: 2, firstBloodKill: true },
+  });
+  clock.advance(2 * MIN);
+  await service.tick();
+  const winOdds = Number(buttons[0]!.label.match(/([\d.]+)×/)![1]);
+  // f1: 1000 − 100 − 100 − 50 + 100·odds + 190 + 300
+  assert.equal(service.bets.balance('g1', 'f1'), 1000 - 250 + Math.round(100 * winOdds) + 190 + 300);
+  assert.equal(service.bets.balance('g1', 'f2'), 1000 - 200 + 380);
+  assert.match(round.reply.embed.fields![2]!.value, /Star 8\.5 kills\*\* → 11 \(over\)/);
+  assert.match(round.reply.embed.fields![2]!.value, /Star first blood\*\* → got it/);
+
+  const h = service.bets.historyReply('g1', 'f1');
+  assert.match(h.embed.description!, /\*\*3\/3\*\* bets won \(100%\)/);
+  assert.match(h.embed.fields![0]!.value, /✅ \*\*\+250\*\* · Star gets first blood · 50 @ 6×/);
+  assert.match(h.embed.description!, /Backs \*\*Star\*\* most \(1 bets\)/);
 });

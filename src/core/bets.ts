@@ -1,5 +1,6 @@
 import { championName, type AssetSource } from '../assets/ddragon.ts';
-import type { BetRoundRow, BetRow, Repo } from '../db/repo.ts';
+import type { BetRoundRow, BetRow, PropRow, Repo } from '../db/repo.ts';
+import { absoluteLp, type Rank } from './rank.ts';
 import { QUEUE_LABEL } from '../riot/types.ts';
 import type { PlayerRow } from '../db/repo.ts';
 import type { CurrentGameInfo } from '../riot/types.ts';
@@ -8,7 +9,9 @@ import type { LogPoster, Reply } from './service.ts';
 
 /**
  * Bets: when a tracked player is spotted in a ranked game, the server's bet channel gets a post
- * with Win / Lose buttons. Bets close BET_WINDOW_MS after the post and pay 2x; a remake refunds.
+ * with Win / Lose buttons and prop bets. Win / Lose odds come from the ranks of the two teams;
+ * props are over/under lines from the player's recent games. Bets close BET_WINDOW_MS after the
+ * post; a remake refunds.
  * Points are per server and not real: everyone starts with START_POINTS, and anyone who drops
  * below BAILOUT_BELOW gets topped back up to BAILOUT_TO before their next bet.
  */
@@ -16,7 +19,26 @@ export const START_POINTS = 1000;
 export const BET_WINDOW_MS = 5 * 60_000;
 export const BAILOUT_BELOW = 10;
 export const BAILOUT_TO = 100;
+/** Old rounds (before odds) and even matchups. */
 export const PAYOUT = 2;
+/** Win chance is kept within this range, so odds stay between ~1.3x and ~4x. */
+const P_MIN = 0.25, P_MAX = 0.75;
+/** Average-LP gap that makes a team a 76/24 favourite (Elo-style, 400 LP = one tier). */
+const ODDS_SCALE = 800;
+/** Over/under lines sit at the player's average, so both sides pay the same. */
+const OVER_UNDER_ODDS = 1.9;
+const FB_ODDS = { yes: 6, no: 1.15 } as const;
+const PROP_SAMPLE = 20;
+const RANK_FRESH_MS = 12 * 3_600_000;
+const QUEUE_TYPE: Record<number, string> = { 420: 'RANKED_SOLO_5x5', 440: 'RANKED_FLEX_SR' };
+
+export type MarketKey = 'kills' | 'deaths' | 'time' | 'fb';
+export interface Market { key: MarketKey; line?: number; odds: Record<string, number> }
+interface Outcome { kills: number; deaths: number; fb: boolean; minutes: number }
+
+/** Odds in 0.05 steps, at least 1.05x. */
+const odds = (p: number) => Math.max(1.05, Math.round((1 / p) * 20) / 20);
+export const fmtOdds = (o: number) => `${Number(o.toFixed(2))}×`;
 /** A round with no result this long after opening is refunded (game never showed up). */
 export const ROUND_TTL_MS = 3 * 3_600_000;
 export const BET_PREFIX = 'bet:';
@@ -86,6 +108,9 @@ export class Bets {
           const d = await drafts.get(game.gameId)!;
           const png = d?.png ?? null;
           if (d?.history) this.repo.setBetRoundHistory(id, d.history);
+          // the draft looked up everyone's rank, so the odds come from the rank cache
+          const p = this.winChance(game, me.teamId, queueId);
+          this.repo.setBetRoundOdds(id, odds(p), odds(1 - p), JSON.stringify(this.markets(player.puuid)));
           const reply = this.roundReply(this.repo.getBetRound(id)!);
           if (png) {
             reply.embed.image = { url: `attachment://${DRAFT_FILE}` };
@@ -107,8 +132,13 @@ export class Bets {
     for (const r of this.repo.unsettledBetRounds()) {
       // the focus player's row appears as soon as the game is detected (result known, LP maybe not)
       const row = this.repo.matchRows(r.match_id).find((x) => x.puuid === r.puuid);
-      if (row) {
-        this.settle(r, row.remake ? 'remake' : row.win ? 'win' : 'loss');
+      const match = row ? this.repo.getCachedMatch(r.match_id) : null;
+      if (row && (match || !this.repo.propsFor(r.id).length || now - r.opened_at > ROUND_TTL_MS)) {
+        const me = match?.info.participants.find((x) => x.puuid === r.puuid);
+        const outcome: Outcome | null = match && me
+          ? { kills: me.kills, deaths: me.deaths, fb: !!me.firstBloodKill, minutes: match.info.gameDuration / 60 }
+          : null;
+        this.settle(r, row.remake ? 'remake' : row.win ? 'win' : 'loss', outcome);
       } else if (now - r.opened_at > ROUND_TTL_MS) {
         this.settle(r, null);
       } else if (r.status === 'open' && now >= r.closes_at) {
@@ -120,12 +150,19 @@ export class Bets {
     }
   }
 
-  private settle(r: BetRoundRow, result: BetRoundRow['result']): void {
+  private settle(r: BetRoundRow, result: BetRoundRow['result'], outcome: Outcome | null = null): void {
+    const decided = result === 'win' || result === 'loss';
     const payouts = new Map<string, number>();
     for (const b of this.repo.betsFor(r.id)) {
-      payouts.set(b.user_id, result === 'win' || result === 'loss' ? (b.side === result ? b.amount * PAYOUT : 0) : b.amount);
+      payouts.set(b.user_id, decided ? (b.side === result ? Math.round(b.amount * b.odds) : 0) : b.amount);
     }
-    this.repo.settleBetRound(r, payouts, result === 'win' || result === 'loss' ? 'settled' : 'void', result);
+    // props: settled from the game's stats; no stats (or a remake) = refund
+    const markets = JSON.parse(r.markets) as Market[];
+    const props = this.repo.propsFor(r.id).map((p) => {
+      const won = decided && outcome ? propWon(markets.find((m) => m.key === p.market), p.side, outcome) : null;
+      return { user_id: p.user_id, market: p.market, payout: won === null ? p.amount : won ? Math.round(p.amount * p.odds) : 0 };
+    });
+    this.repo.settleBetRound(r, payouts, decided ? 'settled' : 'void', result, props, outcome ? JSON.stringify(outcome) : null);
   }
 
   private async edit(r: BetRoundRow): Promise<void> {
@@ -139,11 +176,24 @@ export class Bets {
    * Returns the refreshed round post and a short confirmation for the bettor.
    */
   place(roundId: number, userId: string, side: 'win' | 'loss', amountInput: string): { reply: Reply; note: string } {
+    // Betting needs a linked account, so Zeke can tell who is playing; players sit their own game out.
+    const { r, points, note } = this.gate(roundId, userId);
+    if (this.repo.getBet(r.id, userId)) throw new BetError('You already bet on this game.');
+    const amount = parseAmount(amountInput, points);
+    if (amount === null) throw new BetError(`Bet a whole number from 1 to ${points} (or "all").`);
+    const o = side === 'win' ? r.win_odds : r.loss_odds;
+    if (!this.repo.placeBet(r.guild_id, r.id, userId, side, amount, this.now(), o)) throw new BetError('You already bet on this game.');
+    return {
+      reply: this.roundReply(this.repo.getBetRound(r.id)!),
+      note: `Bet **${amount}** on **${side === 'win' ? 'Win' : 'Lose'}** at ${fmtOdds(o)} (pays ${Math.round(amount * o)}). ${points - amount} points left.${note}`,
+    };
+  }
+
+  /** Who may bet, and their balance (bailout applied). Shared by Win/Lose and props. */
+  private gate(roundId: number, userId: string): { r: BetRoundRow; points: number; note: string } {
     const r = this.repo.getBetRound(roundId);
     if (!r) throw new BetError('That bet is gone.');
     if (r.status !== 'open' || this.now() >= r.closes_at) throw new BetError('Betting on this game is closed.');
-    if (this.repo.getBet(r.id, userId)) throw new BetError('You already bet on this game.');
-    // Betting needs a linked account, so Zeke can tell who is playing; players sit their own game out.
     const linked = this.repo.linkedPlayers(userId).map((p) => p.puuid);
     if (!linked.length) throw new BetError('Link your League account first (`/link`) to bet: that way nobody can bet on their own game.');
     const inGame = new Set([
@@ -151,21 +201,85 @@ export class Bets {
       ...[...(JSON.parse(r.players) as Who[]), ...(JSON.parse(r.opponents) as Who[])].map((w) => w.puuid),
     ]);
     if (linked.some((p) => inGame.has(p))) throw new BetError("You're in this game, so you can't bet on it.");
-
-    let note = '';
     let points = this.repo.wallet(r.guild_id, userId, START_POINTS);
+    let note = '';
     if (points < BAILOUT_BELOW) {
       this.repo.setWallet(r.guild_id, userId, BAILOUT_TO);
       points = BAILOUT_TO;
       note = ` You were broke, so you got a ${BAILOUT_TO} point bailout.`;
     }
+    return { r, points, note };
+  }
+
+  /** The prop picked in the menu, for the amount box: label and odds. */
+  propInfo(roundId: number, market: string, side: string): { label: string; odds: number } {
+    const r = this.repo.getBetRound(roundId);
+    if (!r) throw new BetError('That bet is gone.');
+    const m = (JSON.parse(r.markets) as Market[]).find((x) => x.key === market);
+    if (!m || !(side in m.odds)) throw new BetError("That prop isn't available on this game.");
+    return { label: propLabel(m, side, this.focusName(r)), odds: m.odds[side]! };
+  }
+
+  /** A prop bet (one per prop per person; you can take several props). */
+  placeProp(roundId: number, userId: string, market: string, side: string, amountInput: string): { reply: Reply; note: string } {
+    const { r, points, note } = this.gate(roundId, userId);
+    const m = (JSON.parse(r.markets) as Market[]).find((x) => x.key === market);
+    if (!m || !(side in m.odds)) throw new BetError("That prop isn't available on this game.");
+    if (this.repo.propsFor(r.id).some((p) => p.user_id === userId && p.market === market)) throw new BetError('You already took that prop.');
     const amount = parseAmount(amountInput, points);
     if (amount === null) throw new BetError(`Bet a whole number from 1 to ${points} (or "all").`);
-    if (!this.repo.placeBet(r.guild_id, r.id, userId, side, amount, this.now())) throw new BetError('You already bet on this game.');
+    const o = m.odds[side]!;
+    if (!this.repo.placeProp(r.guild_id, { round_id: r.id, user_id: userId, market, side, odds: o, amount, placed_at: this.now() })) {
+      throw new BetError('You already took that prop.');
+    }
     return {
       reply: this.roundReply(this.repo.getBetRound(r.id)!),
-      note: `Bet **${amount}** on **${side === 'win' ? 'Win' : 'Lose'}**. ${points - amount} points left.${note}`,
+      note: `Bet **${amount}** on **${propLabel(m, side, this.focusName(r))}** at ${fmtOdds(o)} (pays ${Math.round(amount * o)}). ${points - amount} points left.${note}`,
     };
+  }
+
+  private focusName(r: BetRoundRow): string {
+    const ws = JSON.parse(r.players) as Who[];
+    return (ws.find((w) => w.puuid === r.puuid) ?? ws[0])?.name ?? 'They';
+  }
+
+  /** Chance the focus team wins, from both teams' average rank (unranked count as the lobby median). */
+  private winChance(game: CurrentGameInfo, team: number, queueId: number): number {
+    const qt = QUEUE_TYPE[queueId] ?? 'RANKED_PREMADE_5x5';
+    const ps = game.participants.filter((p) => p.puuid && !p.bot);
+    const cached = this.repo.rankCache(ps.map((p) => p.puuid!), qt, this.now() - RANK_FRESH_MS);
+    const value = (puuid: string): number | null => {
+      const s = this.repo.getPlayer(puuid) ? this.repo.getSnapshot(puuid, qt) : undefined;
+      const r = s && s.tier !== 'UNRANKED' ? s : cached.get(puuid);
+      if (!r || r.tier === 'UNRANKED') return null;
+      try { return absoluteLp({ tier: r.tier, division: r.division, lp: r.lp } as Rank); } catch { return null; }
+    };
+    const vals = ps.map((p) => ({ team: p.teamId, v: value(p.puuid!) }));
+    const known = vals.map((x) => x.v).filter((v): v is number => v !== null).sort((a, b) => a - b);
+    if (known.length < 4) return 0.5;
+    const median = known[Math.floor(known.length / 2)]!;
+    const avg = (t: number) => { const xs = vals.filter((x) => x.team === t).map((x) => x.v ?? median); return xs.reduce((s, v) => s + v, 0) / Math.max(1, xs.length); };
+    const diff = avg(team) - avg(team === 100 ? 200 : 100);
+    const p = 1 / (1 + 10 ** (-diff / ODDS_SCALE));
+    return Math.min(P_MAX, Math.max(P_MIN, p));
+  }
+
+  /** Prop lines from the player's recent stored games (their averages, so both sides are fair). */
+  private markets(puuid: string): Market[] {
+    const games = this.repo.cachedMatchesWith(puuid)
+      .filter((m) => m.info.gameDuration > 600)
+      .sort((a, b) => (b.info.gameEndTimestamp ?? 0) - (a.info.gameEndTimestamp ?? 0))
+      .slice(0, PROP_SAMPLE);
+    const mine = games.map((m) => ({ me: m.info.participants.find((x) => x.puuid === puuid)!, min: m.info.gameDuration / 60 })).filter((x) => x.me);
+    const avg = (f: (x: (typeof mine)[number]) => number, fallback: number) => (mine.length >= 3 ? mine.reduce((s, x) => s + f(x), 0) / mine.length : fallback);
+    const line = (v: number) => Math.max(0.5, Math.floor(v) + 0.5);
+    const ou = { over: OVER_UNDER_ODDS, under: OVER_UNDER_ODDS };
+    return [
+      { key: 'kills', line: line(avg((x) => x.me.kills, 5)), odds: ou },
+      { key: 'deaths', line: line(avg((x) => x.me.deaths, 5)), odds: ou },
+      { key: 'time', line: line(avg((x) => x.min, 29)), odds: ou },
+      { key: 'fb', odds: { ...FB_ODDS } },
+    ];
   }
 
   balance(guildId: string, userId: string): number {
@@ -188,61 +302,152 @@ export class Bets {
         fields: top.length
           ? [{ name: 'Richest in this server', value: top.map((t, i) => `${medal[i] ?? `\`${i + 1}.\``} <@${t.user_id}> · ${t.points.toLocaleString('en-US')}`).join('\n'), inline: false }]
           : [],
-        footer: { text: `Bets pay ${PAYOUT}x · everyone starts with ${START_POINTS} · points aren't real` },
+        footer: { text: `Odds depend on the matchup · everyone starts with ${START_POINTS} · points aren't real · /bethistory` },
       },
       files: [],
     };
   }
 
-  /** The round post: who's playing, the pot on each side, and the result once it's in. */
+  /** The round post: who's playing, odds and pots, props, fans, and the result once it's in. */
   roundReply(r: BetRoundRow): Reply {
     const players = JSON.parse(r.players) as Who[];
     const opponents = JSON.parse(r.opponents) as Who[];
+    const focus = this.focusName(r);
     const bets = this.repo.betsFor(r.id);
+    const props = this.repo.propsFor(r.id);
+    const markets = JSON.parse(r.markets) as Market[];
+    const outcome = r.outcome ? (JSON.parse(r.outcome) as Outcome) : null;
+    const settled = r.status === 'settled';
     const side = (s: 'win' | 'loss') => bets.filter((b) => b.side === s);
-    const sum = (bs: BetRow[]) => bs.reduce((n, b) => n + b.amount, 0);
-    const list = (bs: BetRow[]) => bs.length ? bs.map((b) => `<@${b.user_id}> ${b.amount}${b.payout !== null && r.status === 'settled' ? (b.payout ? ` → **+${b.payout - b.amount}**` : ' → lost') : ''}`).join('\n').slice(0, 1000) : '—';
+    const sum = (bs: { amount: number }[]) => bs.reduce((n, b) => n + b.amount, 0);
+    const paid = (b: { amount: number; payout: number | null }) =>
+      b.payout !== null && settled ? (b.payout ? ` → **+${b.payout - b.amount}**` : ' → lost') : '';
+    const list = (bs: BetRow[]) => bs.length ? bs.map((b) => `<@${b.user_id}> ${b.amount}${paid(b)}`).join('\n').slice(0, 1000) : '—';
     const names = (ws: Who[]) => ws.map((w) => `**${w.name}**${w.champion ? ` (${w.champion})` : ''}`).join(', ');
     const queue = QUEUE_LABEL[r.queue_id] ?? 'Ranked';
     const head = `${names(players)} ${players.length > 1 ? 'are' : 'is'} in a ${queue} game` +
       (opponents.length ? `, against ${names(opponents)}` : '') + '.';
+    const fav = r.win_odds < r.loss_odds ? `${focus}'s team is the favourite` : r.win_odds > r.loss_odds ? `${focus}'s team is the underdog` : 'Even matchup';
     const title =
-      r.status === 'settled' ? (r.result === 'win' ? `✅ ${players[0]!.name} won` : `❌ ${players[0]!.name} lost`)
+      settled ? (r.result === 'win' ? `✅ ${focus} won` : `❌ ${focus} lost`)
       : r.status === 'void' ? (r.result === 'remake' ? '↩️ Remake · bets refunded' : '↩️ No result · bets refunded')
       : r.status === 'locked' ? '🔒 Bets closed · game in progress'
       : '🎲 Bets open';
+    const all = [...bets, ...props];
     const status =
-      r.status === 'open' ? `Will they win? Bets close <t:${Math.floor(r.closes_at / 1000)}:R> and pay ${PAYOUT}x.`
+      r.status === 'open' ? `${fav} (by rank). Bets close <t:${Math.floor(r.closes_at / 1000)}:R>.`
       : r.status === 'locked' ? 'Waiting for the result.'
-      : r.status === 'settled' ? `${bets.filter((b) => b.payout).length} of ${bets.length} bet${bets.length === 1 ? '' : 's'} paid out.`
+      : settled ? `${all.filter((b) => b.payout).length} of ${all.length} bet${all.length === 1 ? '' : 's'} paid out.`
       : 'Everyone got their points back.';
-    const win = side('win'), loss = side('loss');
     const live = r.status === 'open' || r.status === 'locked';
+    const fans = live ? this.fanLine(r) : '';
+
+    // props: one line per market with its bets (and the result once it's in)
+    const propLines = markets.map((m) => {
+      const ps = props.filter((p) => p.market === m.key);
+      const res = outcome && settled ? propResult(m, outcome) : '';
+      const label = m.key === 'fb' ? `${focus} first blood` : m.key === 'time' ? `Game ${m.line} min` : `${focus} ${m.line} ${m.key}`;
+      const sides = Object.keys(m.odds).map((sd) => {
+        const xs = ps.filter((p) => p.side === sd);
+        return `${sd} ${fmtOdds(m.odds[sd]!)}${xs.length ? `: ${xs.map((p: PropRow) => `<@${p.user_id}> ${p.amount}${paid(p)}`).join(', ')}` : ''}`;
+      });
+      return `**${label}**${res ? ` → ${res}` : ''} · ${sides.join(' · ')}`;
+    });
     return {
       embed: {
         title,
-        color: r.status === 'settled' ? (r.result === 'win' ? 0x3fb950 : 0xf85149) : r.status === 'void' ? 0x8b949e : 0xf5c542,
-        description: `${head}\n${status}${live && r.history ? `\n\n${r.history}` : ''}`,
+        color: settled ? (r.result === 'win' ? 0x3fb950 : 0xf85149) : r.status === 'void' ? 0x8b949e : 0xf5c542,
+        description: `${head}\n${status}${fans ? `\n${fans}` : ''}${live && r.history ? `\n\n${r.history}` : ''}`,
         fields: [
-          { name: `🟩 Win · ${sum(win)} pts`, value: list(win), inline: true },
-          { name: `🟥 Lose · ${sum(loss)} pts`, value: list(loss), inline: true },
+          { name: `🟩 Win ${fmtOdds(r.win_odds)} · ${sum(side('win'))} pts`, value: list(side('win')), inline: true },
+          { name: `🟥 Lose ${fmtOdds(r.loss_odds)} · ${sum(side('loss'))} pts`, value: list(side('loss')), inline: true },
+          ...(markets.length ? [{ name: `🎯 Props${props.length ? ` · ${sum(props)} pts` : ''}`, value: propLines.join('\n').slice(0, 1020), inline: false }] : []),
         ],
-        footer: { text: `Points aren't real · /points for your balance` },
+        footer: { text: `Points aren't real · /points for your balance · /bethistory for your bets` },
         // the draft stays while the game runs; once it's decided the post is just the result
         ...(r.has_draft && live ? { image: { url: `attachment://${DRAFT_FILE}` } } : {}),
       },
       ...(r.has_draft && !live ? { clearAttachments: true } : {}),
       files: [],
       components: r.status === 'open'
-        ? [{
-            type: 1,
-            components: [
-              { type: 2, style: 3, label: 'Bet Win', custom_id: `${BET_PREFIX}w:${r.id}` },
-              { type: 2, style: 4, label: 'Bet Lose', custom_id: `${BET_PREFIX}l:${r.id}` },
-              { type: 2, style: 2, label: 'My points', custom_id: `${BET_PREFIX}p:${r.id}` },
-            ],
-          }]
+        ? [
+            {
+              type: 1,
+              components: [
+                { type: 2, style: 3, label: `Bet Win ${fmtOdds(r.win_odds)}`, custom_id: `${BET_PREFIX}w:${r.id}` },
+                { type: 2, style: 4, label: `Bet Lose ${fmtOdds(r.loss_odds)}`, custom_id: `${BET_PREFIX}l:${r.id}` },
+                { type: 2, style: 2, label: 'My points', custom_id: `${BET_PREFIX}p:${r.id}` },
+              ],
+            },
+            ...(markets.length ? [{
+              type: 1,
+              components: [{
+                type: 3, custom_id: `${BET_PREFIX}prop:${r.id}`, placeholder: '🎯 Prop bets…', min_values: 1, max_values: 1,
+                options: markets.flatMap((m) => Object.keys(m.odds).map((sd) => ({
+                  label: `${propLabel(m, sd, focus)} · ${fmtOdds(m.odds[sd]!)}`.slice(0, 100),
+                  value: `${m.key}:${sd}`,
+                }))),
+              }],
+            }] : []),
+          ]
         : [],
+    };
+  }
+
+  /** "📣 Biggest fan: @a (7) · 🙃 Biggest hater: @b (4)" for the focus player, from past bets here. */
+  private fanLine(r: BetRoundRow): string {
+    const rows = this.repo.fanStats(r.guild_id, r.puuid);
+    const top = (s: 'win' | 'loss') => rows.filter((x) => x.side === s && x.n >= 2)[0];
+    const fan = top('win'), hater = top('loss');
+    return [
+      fan ? `📣 Biggest fan: <@${fan.user_id}> (${fan.n} bets)` : '',
+      hater ? `🙃 Biggest hater: <@${hater.user_id}> (${hater.n} bets)` : '',
+    ].filter(Boolean).join(' · ');
+  }
+
+  /** /bethistory: your last bets with results, hit rate, net, best and worst, who you back. */
+  historyReply(guildId: string, userId: string, targetId = userId): Reply {
+    const rows = this.repo.betHistory(guildId, targetId, 200);
+    const you = targetId === userId;
+    if (!rows.length) {
+      return { embed: { title: '🎲 Bet history', color: 0xf5c542, description: `${you ? "You haven't" : `<@${targetId}> hasn't`} bet on anything yet.` }, files: [] };
+    }
+    const done = rows.filter((x) => x.status === 'settled' && x.payout !== null);
+    const won = done.filter((x) => x.payout! > x.amount);
+    const net = done.reduce((s, x) => s + x.payout! - x.amount, 0);
+    const best = [...done].sort((a, b) => (b.payout! - b.amount) - (a.payout! - a.amount))[0];
+    const worst = [...done].sort((a, b) => (a.payout! - a.amount) - (b.payout! - b.amount))[0];
+    const describe = (x: (typeof rows)[number]) => {
+      const ws = JSON.parse(x.players) as Who[];
+      const name = ws[0]?.name ?? 'someone';
+      if (x.market === 'main') return `${x.side === 'win' ? 'Win' : 'Lose'} on ${name}`;
+      const m = (JSON.parse(x.markets) as Market[]).find((k) => k.key === x.market);
+      return m ? propLabel(m, x.side, name) : x.market;
+    };
+    const result = (x: (typeof rows)[number]) =>
+      x.status === 'open' || x.status === 'locked' ? '⏳ pending'
+      : x.status === 'void' || x.payout === null ? '↩️ refunded'
+      : x.payout > x.amount ? `✅ **+${x.payout - x.amount}**` : `❌ −${x.amount}`;
+    const lines = rows.slice(0, 10).map((x) => `${result(x)} · ${describe(x)} · ${x.amount} @ ${fmtOdds(x.odds)} · <t:${Math.floor(x.placed_at / 1000)}:R>`);
+
+    // who they back / bet against most
+    const fanOf = this.repo.userFanOf(guildId, targetId);
+    const nameOf = (puuid: string) => this.repo.getPlayer(puuid)?.game_name ?? 'someone';
+    const backs = fanOf.find((x) => x.side === 'win'), fades = fanOf.find((x) => x.side === 'loss');
+    return {
+      embed: {
+        title: `🎲 Bet history${you ? '' : ''}`,
+        color: net >= 0 ? 0x3fb950 : 0xf85149,
+        description: [
+          `${you ? 'You' : `<@${targetId}>`}: **${won.length}/${done.length}** bets won${done.length ? ` (${Math.round((won.length / done.length) * 100)}%)` : ''} · **${net >= 0 ? '+' : ''}${net.toLocaleString('en-US')}** net`,
+          best && best.payout! > best.amount ? `Best: +${best.payout! - best.amount} (${describe(best)})` : '',
+          worst && worst.payout === 0 ? `Worst: −${worst.amount} (${describe(worst)})` : '',
+          backs ? `📣 Backs **${nameOf(backs.puuid)}** most (${backs.n} bets)` : '',
+          fades ? `🙃 Bets against **${nameOf(fades.puuid)}** most (${fades.n} bets)` : '',
+        ].filter(Boolean).join('\n'),
+        fields: [{ name: `Last ${Math.min(10, rows.length)} bets`, value: lines.join('\n').slice(0, 1020), inline: false }],
+      },
+      files: [],
     };
   }
 }
@@ -252,4 +457,26 @@ export function parseAmount(input: string, balance: number): number | null {
   const s = input.trim().toLowerCase().replace(/[,\s_]/g, '');
   const n = s === 'all' || s === 'allin' ? balance : s === 'half' ? Math.floor(balance / 2) : /^\d+k$/.test(s) ? Number(s.slice(0, -1)) * 1000 : /^\d+$/.test(s) ? Number(s) : NaN;
   return Number.isInteger(n) && n >= 1 && n <= balance ? n : null;
+}
+
+/** Did a prop win? null = can't tell (refund). */
+export function propWon(m: Market | undefined, side: string, o: Outcome): boolean | null {
+  if (!m) return null;
+  if (m.key === 'fb') return side === 'yes' ? o.fb : !o.fb;
+  const v = m.key === 'kills' ? o.kills : m.key === 'deaths' ? o.deaths : o.minutes;
+  if (m.line === undefined) return null;
+  return side === 'over' ? v > m.line : v < m.line;
+}
+
+/** "9 (over)", "yes", "31 min (over)" */
+export function propResult(m: Market, o: Outcome): string {
+  if (m.key === 'fb') return o.fb ? 'got it' : 'no';
+  const v = m.key === 'kills' ? o.kills : m.key === 'deaths' ? o.deaths : Math.round(o.minutes);
+  return `${v}${m.key === 'time' ? ' min' : ''} (${m.line !== undefined && (m.key === 'time' ? o.minutes : v) > m.line ? 'over' : 'under'})`;
+}
+
+export function propLabel(m: Market, side: string, name: string): string {
+  if (m.key === 'fb') return `${name} ${side === 'yes' ? 'gets' : "doesn't get"} first blood`;
+  if (m.key === 'time') return `Game ${side} ${m.line} min`;
+  return `${name} ${side} ${m.line} ${m.key}`;
 }

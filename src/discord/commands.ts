@@ -130,6 +130,11 @@ export const commands: RESTPostAPIChatInputApplicationCommandsJSONBody[] = [
     .addBooleanOption((o) => o.setName('off').setDescription('Turn bets off'))
     .toJSON(),
 
+  new SlashCommandBuilder().setName('bethistory').setDescription('Your last bets, hit rate, net points and who you back most')
+    .setIntegrationTypes(SERVER_ONLY.integrations).setContexts(SERVER_ONLY.contexts)
+    .addUserOption((o) => o.setName('user').setDescription("Someone else's bets"))
+    .toJSON(),
+
   new SlashCommandBuilder().setName('points').setDescription('Your bet points and the richest in this server')
     .setIntegrationTypes(SERVER_ONLY.integrations).setContexts(SERVER_ONLY.contexts)
     .addUserOption((o) => o.setName('user').setDescription("Someone else's points"))
