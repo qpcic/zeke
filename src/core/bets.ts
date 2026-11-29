@@ -18,7 +18,7 @@ import type { LogPoster, Reply } from './service.ts';
  * below BAILOUT_BELOW gets topped back up to BAILOUT_TO before their next bet.
  */
 export const START_POINTS = 1000;
-export const BET_WINDOW_MS = 5 * 60_000;
+export const BET_WINDOW_MS = 4 * 60_000;
 export const BAILOUT_BELOW = 10;
 export const BAILOUT_TO = 100;
 /** Old rounds (before odds) and even matchups. */
@@ -453,6 +453,72 @@ export class Bets {
       fan ? `📣 Biggest fan: <@${fan.user_id}> (${fan.n} bets)` : '',
       hater ? `🙃 Biggest hater: <@${hater.user_id}> (${hater.n} bets)` : '',
     ].filter(Boolean).join(' · ');
+  }
+
+  /** $bet / /betinfo: how bets work, with this server's bet channel and the caller's balance. */
+  infoReply(guildId: string | null, userId: string, channelId: string | null, prefix = '/'): Reply {
+    const c = (x: string) => `\`${prefix}${x}\``;
+    const pts = guildId ? this.balance(guildId, userId) : null;
+    return {
+      embed: {
+        title: '🎲 Bets: how it works',
+        color: 0xf5c542,
+        description: [
+          channelId
+            ? `When a tracked player starts a ranked game, Zeke posts it in <#${channelId}> with the draft and betting buttons.`
+            : `Bets are off in this server. Someone with **Manage Server** can turn them on with ${c('bets #channel')}.`,
+          pts !== null ? `You have **${pts.toLocaleString('en-US')}** points.` : '',
+        ].filter(Boolean).join('\n'),
+        fields: [
+          {
+            name: '🟩 Win / 🟥 Lose',
+            value: [
+              'Bet on the player\'s team to win or lose. The odds come from both teams\' average rank: the underdog pays more.',
+              `Odds are set when the post goes up and stay the same; you get your bet × the odds.`,
+            ].join('\n'),
+            inline: false,
+          },
+          {
+            name: '🎯 Prop bets',
+            value: [
+              '**Kills / deaths / game time** over or under a line (the player\'s own average), 1.9×',
+              `**First blood** yes ${fmtOdds(FB_ODDS.yes)} / no ${fmtOdds(FB_ODDS.no)}`,
+              '**Triple / quadra / penta kill** (or better): odds from how often the player gets one',
+              'One bet per prop, and you can take several props plus Win / Lose on the same game.',
+            ].join('\n'),
+            inline: false,
+          },
+          {
+            name: '⏱️ Rules',
+            value: [
+              `Betting closes **${BET_WINDOW_MS / 60_000} minutes** after the post. Games spotted more than ${LATE_MS / 60_000} minutes in get no post.`,
+              'You need a linked account (`/link`) to bet, and you can\'t bet on a game you\'re playing in.',
+              'Remakes and games with no result refund everyone.',
+            ].join('\n'),
+            inline: false,
+          },
+          {
+            name: '💰 Points',
+            value: [
+              `Points aren't real. Everyone starts with **${START_POINTS}**, and they're the same in every server with Zeke.`,
+              `Broke? Your next bet tops you up to **${BAILOUT_TO}**.`,
+            ].join('\n'),
+            inline: false,
+          },
+          {
+            name: 'Commands',
+            value: [
+              `${c('points')} your balance and the richest bettors here`,
+              `${c('bethistory')} your last bets, hit rate and who you back most`,
+              `${c('bets #channel')} / ${c('bets off')} turn bets on or off *(Manage Server)*`,
+            ].join('\n'),
+            inline: false,
+          },
+        ],
+        footer: { text: 'Amounts: 250, 1k, half or all' },
+      },
+      files: [],
+    };
   }
 
   /** /bethistory: your last bets with results, hit rate, net, best and worst, who you back. */

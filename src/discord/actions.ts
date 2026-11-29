@@ -11,7 +11,7 @@ import type { LeagueEntryDto } from '../riot/types.ts';
  * Transport-agnostic command logic. Slash commands and $prefix messages both
  * parse into a CommandRequest and render the returned Reply.
  */
-export type CommandName = 'zeke' | 'ladder' | 'champ' | 'peak' | 'duo' | 'rivals' | 'roles' | 'bets' | 'points' | 'bethistory' | 'mmr' | 'link' | 'unlink' | 'mode' | 'profile' | 'recent' | 'live' | 'recap' | 'log' | 'server' | 'graph' | 'daily' | 'weekly' | 'leaderboard' | 'track' | 'scout' | 'help';
+export type CommandName = 'zeke' | 'ladder' | 'champ' | 'peak' | 'duo' | 'rivals' | 'roles' | 'bets' | 'points' | 'bethistory' | 'betinfo' | 'mmr' | 'link' | 'unlink' | 'mode' | 'profile' | 'recent' | 'live' | 'recap' | 'log' | 'server' | 'graph' | 'daily' | 'weekly' | 'leaderboard' | 'track' | 'scout' | 'help';
 
 export interface CommandRequest {
   name: CommandName;
@@ -177,7 +177,7 @@ export function helpEmbed(p: string): Embed {
           `${c('track add|remove|list')} accounts on the leaderboard (Manage Server)`,
           `${c('recap')} daily leaderboards every midnight, weekly on Mondays (Manage Server)`,
           `${c('log')} post every new game of the tracked accounts to a channel (Manage Server)`,
-          `${c('bets #channel')} bet points on tracked players' ranked games (Manage Server) · ${c('points')} your balance · ${c('bethistory')} your bets`,
+          `${c('bet')} how bets work · ${c('bets #channel')} turn them on (Manage Server) · ${c('points')} your balance · ${c('bethistory')} your bets`,
           `${c('server')} tracked accounts and this server's recap / game log channels`,
         ].join('\n'),
       },
@@ -326,6 +326,9 @@ export async function runCommand(service: Service, req: CommandRequest): Promise
 
     case 'points':
       return service.bets.pointsReply(needGuild(), req.callerId, req.targetUserId ?? req.callerId);
+
+    case 'betinfo':
+      return service.bets.infoReply(req.guildId, req.callerId, req.guildId ? service.betChannel(req.guildId) : null, p);
 
     case 'bethistory':
       return service.bets.historyReply(needGuild(), req.callerId, req.targetUserId ?? req.callerId);

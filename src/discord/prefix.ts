@@ -32,6 +32,7 @@ const ALIASES: Record<string, CommandName> = {
   champ: 'champ', c: 'champ', champion: 'champ',
   log: 'log', gamelog: 'log',
   bets: 'bets', betting: 'bets',
+  bet: 'betinfo', betinfo: 'betinfo', bethelp: 'betinfo',
   points: 'points', pts: 'points', bal: 'points', balance: 'points', wallet: 'points',
   bethistory: 'bethistory', bh: 'bethistory', mybets: 'bethistory', betlog: 'bethistory',
   server: 'server', serverinfo: 'server', settings: 'server',
