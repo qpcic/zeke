@@ -550,6 +550,15 @@ export class Repo {
   anchoredPlayers() {
     return this.db.prepare('SELECT * FROM players WHERE puuid IN (SELECT puuid FROM tracked UNION SELECT puuid FROM links) ORDER BY created_at').all() as unknown as PlayerRow[];
   }
+  /** How often each champion was played in each role, over every stored game (for /live role order). */
+  championRoleCounts(): { championId: number; role: string; n: number }[] {
+    return this.db.prepare(`
+      SELECT json_extract(p.value, '$.championId') AS championId, json_extract(p.value, '$.teamPosition') AS role, COUNT(*) AS n
+      FROM match_cache m, json_each(m.json, '$.info.participants') p
+      WHERE json_extract(p.value, '$.teamPosition') IN ('TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY')
+      GROUP BY championId, role
+    `).all() as { championId: number; role: string; n: number }[];
+  }
   /** Cached match only if fetched at/after `since` (older copies carry PUUIDs from a previous API key). */
   getCachedMatchSince(matchId: string, since: number): MatchDto | null {
     const r = this.db.prepare('SELECT json FROM match_cache WHERE match_id = ? AND fetched_at >= ?').get(matchId, since) as { json: string } | undefined;

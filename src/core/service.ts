@@ -32,6 +32,7 @@ import { championName } from '../assets/ddragon.ts';
 import { performances } from './performance.ts';
 import { renderScoreboard } from '../render/image/scoreboard.ts';
 import { Bets } from './bets.ts';
+import { assignRoles, LIVE_ROLES, roleCounts, type RoleCounts } from './liveRoles.ts';
 import { InhouseAdmin } from './inhouseAdmin.ts';
 import { renderLpCompare } from '../render/image/lpCompare.ts';
 import { rankAt as rankAtAbs } from '../render/image/lpGraph.ts';
@@ -1358,7 +1359,28 @@ export class Service {
     const queueLabel = (q && QUEUE_LABEL[q]) || (g.gameMode === 'CLASSIC' ? 'Summoner\'s Rift' : g.gameMode.charAt(0) + g.gameMode.slice(1).toLowerCase());
     // gameLength is only refreshed now and then; time since gameStartTime is more current.
     const seconds = g.gameStartTime > 0 ? Math.max(0, Math.round((this.now() - g.gameStartTime) / 1000)) : null;
-    return renderLive({ queueLabel, rankLabel, seconds, bans: g.bannedChampions, players }, this.assets);
+    return renderLive({ queueLabel, rankLabel, seconds, bans: g.bannedChampions, players: this.sortByRole(players) }, this.assets);
+  }
+
+  /** Champion → role counts from stored games, rebuilt at most hourly (one SQL query, no API calls). */
+  private roleCountsCache: { at: number; counts: RoleCounts } | null = null;
+  private sortByRole(players: LivePlayer[]): LivePlayer[] {
+    if (!this.roleCountsCache || this.now() - this.roleCountsCache.at > 3_600_000) {
+      this.roleCountsCache = { at: this.now(), counts: roleCounts(this.repo.championRoleCounts()) };
+    }
+    const counts = this.roleCountsCache.counts;
+    const out: LivePlayer[] = [];
+    for (const team of [100, 200]) {
+      const ps = players.filter((p) => p.teamId === team);
+      const roles = assignRoles(ps.map((p) => ({ championId: p.championId, spells: p.spells })), counts);
+      const order = (r: string | null) => (r ? LIVE_ROLES.indexOf(r as (typeof LIVE_ROLES)[number]) : 9);
+      out.push(...ps.map((p, i) => ({ p, r: roles[i] ?? null, i }))
+        .sort((a, b) => order(a.r) - order(b.r) || a.i - b.i)
+        .map((x) => x.p));
+    }
+    // anyone not on team 100/200 (shouldn't happen) keeps their place at the end
+    out.push(...players.filter((p) => p.teamId !== 100 && p.teamId !== 200));
+    return out;
   }
 
   /**
