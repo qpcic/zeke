@@ -307,6 +307,10 @@ export const MIGRATIONS: string[] = [
     SELECT '*', user_id, MAX(0, 1000 + SUM(points - 1000)) FROM wallets WHERE guild_id <> '*' GROUP BY user_id;
   DELETE FROM wallets WHERE guild_id <> '*';
   `,
+  /* 23 */ `
+  -- bet post header: the focus team's win chance and both teams' average rank
+  ALTER TABLE bet_rounds ADD COLUMN matchup TEXT;
+  `,
 ];
 
 export type DB = DatabaseSync;

@@ -10,7 +10,7 @@ export interface BetRoundRow {
   id: number; guild_id: string; match_id: string; puuid: string; team_id: number; queue_id: number;
   players: string; opponents: string; channel_id: string; message_id: string | null;
   opened_at: number; closes_at: number; status: 'open' | 'locked' | 'settled' | 'void'; result: 'win' | 'loss' | 'remake' | null; has_draft: number; participants: string; history?: string | null;
-  win_odds: number; loss_odds: number; markets: string; outcome?: string | null;
+  win_odds: number; loss_odds: number; markets: string; outcome?: string | null; matchup?: string | null;
 }
 /** Wallets are per Discord user, kept under one key (the column used to be a server id). */
 export const GLOBAL_WALLET = '*';
@@ -54,7 +54,7 @@ export class Repo {
   }
 
   // ---- bets ----
-  createBetRound(r: Omit<BetRoundRow, 'id' | 'message_id' | 'status' | 'result' | 'has_draft' | 'win_odds' | 'loss_odds' | 'markets' | 'outcome'>): number | null {
+  createBetRound(r: Omit<BetRoundRow, 'id' | 'message_id' | 'status' | 'result' | 'has_draft' | 'win_odds' | 'loss_odds' | 'markets' | 'outcome' | 'matchup'>): number | null {
     const res = this.db.prepare(`INSERT OR IGNORE INTO bet_rounds (guild_id, match_id, puuid, team_id, queue_id, players, opponents, participants, channel_id, opened_at, closes_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(r.guild_id, r.match_id, r.puuid, r.team_id, r.queue_id, r.players, r.opponents, r.participants, r.channel_id, r.opened_at, r.closes_at);
     return res.changes ? Number(res.lastInsertRowid) : null;
@@ -115,8 +115,8 @@ export class Repo {
       throw e;
     }
   }
-  setBetRoundOdds(id: number, winOdds: number, lossOdds: number, markets: string) {
-    this.db.prepare('UPDATE bet_rounds SET win_odds = ?, loss_odds = ?, markets = ? WHERE id = ?').run(winOdds, lossOdds, markets, id);
+  setBetRoundOdds(id: number, winOdds: number, lossOdds: number, markets: string, matchup: string | null = null) {
+    this.db.prepare('UPDATE bet_rounds SET win_odds = ?, loss_odds = ?, markets = ?, matchup = ? WHERE id = ?').run(winOdds, lossOdds, markets, matchup, id);
   }
   propsFor(roundId: number) {
     return this.db.prepare('SELECT * FROM bet_props WHERE round_id = ? ORDER BY placed_at').all(roundId) as unknown as PropRow[];

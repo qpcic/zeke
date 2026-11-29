@@ -39,12 +39,14 @@ test('bets: round opens when a tracked player is in a ranked game, locks, pays 2
   const posts = [...msgs.values()].filter((m) => m.channelId === '777');
   assert.equal(posts.length, 1, 'one round for the game');
   const round = posts[0]!;
-  assert.match(round.reply.embed.title!, /Bets open/);
-  assert.match(round.reply.embed.description!, /\*\*Kitten\*\*.*\*\*Mapet\*\*.*are in a Ranked Solo\/Duo game/);
+  assert.match(round.reply.embed.title!, /^🎲 Kitten/);
+  assert.match(round.reply.embed.description!, /with \*\*Mapet\*\*/);
+  assert.match(round.reply.embed.description!, /No bets yet · closes/);
+  assert.equal(round.reply.embed.fields, undefined, 'no empty pots');
   assert.match(round.reply.embed.description!, /🤝 Played with \*\*Mapet\*\* 1× \(1W 0L\)/);
   const roundId = Number((round.reply.components![0] as any).components[0].custom_id.split(':')[2]);
   assert.equal(round.reply.files[0]?.name, 'draft.png', 'draft image like /live');
-  assert.equal(round.reply.embed.image?.url, 'attachment://draft.png');
+  assert.equal(round.reply.embed.image, undefined, 'the draft sits on the message, not in the embed');
   if (process.env.WRITE_PNG) (await import('node:fs')).writeFileSync('/tmp/draft.png', round.reply.files[0]!.data);
 
   assert.throws(() => service.bets.place(roundId, 'owner', 'loss', '100'), /in this game, so you can't bet/);
@@ -56,15 +58,13 @@ test('bets: round opens when a tracked player is in a ranked game, locks, pays 2
   assert.match(r3.note, /Bet \*\*1000\*\* on \*\*Win\*\* at 2× \(pays 2000\)\. 0 points left/);
   assert.throws(() => service.bets.place(roundId, 'u2', 'win', '5'), /already bet/);
   assert.match(JSON.stringify(r3.reply.embed.fields), /Win 2× · 1200 pts.*Lose 2× · 500 pts/);
-  assert.equal(r3.reply.embed.image?.url, 'attachment://draft.png', 'a bet keeps the draft');
   assert.equal('files' in editPayload(r3.reply), false, 'button update leaves attachments alone');
   assert.equal(service.bets.balance('g1', 'owner'), 1000, 'blocked bets cost nothing');
 
   // window closes: locked, buttons gone
   clock.advance(6 * MIN);
   await service.lpTick();
-  assert.match(round.reply.embed.title!, /Bets closed/);
-  assert.equal(round.reply.embed.image?.url, 'attachment://draft.png', 'draft stays while the game runs');
+  assert.match(round.reply.embed.title!, /game in progress/);
   assert.equal(editPayload(round.reply).files, undefined, 'edit keeps the image on the message');
   assert.deepEqual(round.reply.components, []);
   assert.throws(() => service.bets.place(roundId, 'u3', 'win', '10'), /closed/);
@@ -120,7 +120,7 @@ test('bets: remakes refund; normals and no bet channel open nothing', async () =
   mock.play({ matchId: `EUW1_${g.gameId}`, players: [{ puuid: a.puuid, team: 200 }], winner: 100, remake: true });
   clock.advance(2 * MIN);
   await service.tick();
-  assert.match(round.reply.embed.title!, /Remake/);
+  assert.match(round.reply.embed.title!, /remake/);
   assert.equal(service.bets.balance('g1', 'u1'), 1000);
 });
 
@@ -199,34 +199,46 @@ test('bets: odds from the teams\' ranks; props settle from the game; history and
   // Gold vs Diamond: Star's team is the underdog
   assert.match(buttons[0]!.label, /^Bet Win (3\.\d+|4)×$/);
   assert.match(buttons[1]!.label, /^Bet Lose 1\.\d+×$/);
-  assert.match(round.reply.embed.description!, /underdog/);
+  assert.match(round.reply.embed.description!, /\*\*25%\*\* to win · Gold II \d+ LP vs Diamond II \d+ LP/);
   const id = Number(buttons[0]!.custom_id.split(':')[2]);
   const menu = (round.reply.components![1] as any).components[0] as { custom_id: string; options: { label: string; value: string }[] };
   assert.equal(menu.custom_id, `bet:prop:${id}`);
-  assert.ok(menu.options.some((o) => o.value === 'kills:over' && /Star over 8\.5 kills · 1\.9×/.test(o.label)), JSON.stringify(menu.options));
-  assert.ok(menu.options.some((o) => o.value === 'deaths:under' && /3\.5 deaths/.test(o.label)));
+  assert.ok(menu.options.some((o) => o.value === 'kills:over' && /Kills over 8\.5 · 1\.9×/.test(o.label)), JSON.stringify(menu.options));
+  assert.ok(menu.options.some((o) => o.value === 'deaths:under' && /Deaths under 3\.5/.test(o.label)));
 
   service.bets.place(id, 'f1', 'win', '100');
   const p1 = service.bets.placeProp(id, 'f1', 'kills', 'over', '100');
   assert.match(p1.note, /Star over 8\.5 kills\*\* at 1\.9× \(pays 190\)/);
   service.bets.placeProp(id, 'f1', 'fb', 'yes', '50');
   service.bets.placeProp(id, 'f2', 'time', 'under', '200');
+  // multikills: odds from Star's history (no multikills yet → typical rates)
+  const opt = (v: string) => menu.options.find((o) => o.value === v)!;
+  assert.match(opt('triple:yes').label, /^Triple kill · \d+×$/);
+  assert.match(opt('penta:yes').label, /^Penta kill · \d+×$/);
+  const tripleOdds = Number(opt('triple:yes').label.match(/(\d+)×/)![1]);
+  assert.ok(Number(opt('penta:yes').label.match(/(\d+)×/)![1]) > Number(opt('quadra:yes').label.match(/(\d+)×/)![1]));
+  service.bets.placeProp(id, 'f2', 'triple', 'yes', '100');
+  service.bets.placeProp(id, 'f2', 'penta', 'yes', '10');
   assert.throws(() => service.bets.placeProp(id, 'f1', 'kills', 'under', '10'), /already took that prop/);
 
   // Star goes 11/2 with first blood in a 25 minute win
   mock.endLive(star.puuid);
   mock.play({
     matchId: `EUW1_${game.gameId}`, players: [{ puuid: star.puuid, team: 100 }], winner: 100, durationSec: 1500,
-    stats: { kills: 11, deaths: 2, firstBloodKill: true },
+    stats: { kills: 11, deaths: 2, firstBloodKill: true, quadraKills: 1 },
   });
   clock.advance(2 * MIN);
   await service.tick();
   const winOdds = Number(buttons[0]!.label.match(/([\d.]+)×/)![1]);
   // f1: 1000 − 100 − 100 − 50 + 100·odds + 190 + 300
   assert.equal(service.bets.balance('g1', 'f1'), 1000 - 250 + Math.round(100 * winOdds) + 190 + 300);
-  assert.equal(service.bets.balance('g1', 'f2'), 1000 - 200 + 380);
-  assert.match(round.reply.embed.fields![2]!.value, /Star 8\.5 kills\*\* → 11 \(over\)/);
-  assert.match(round.reply.embed.fields![2]!.value, /Star first blood\*\* → got it/);
+  // quadra: the triple-or-better prop wins, the penta doesn't
+  assert.equal(service.bets.balance('g1', 'f2'), 1000 - 200 + 380 - 110 + 100 * tripleOdds);
+  assert.match(round.reply.embed.fields![2]!.value, /Triple kill\*\* \d+× \(yes!\)/);
+  assert.match(round.reply.embed.fields![2]!.value, /Penta kill\*\* \d+× \(no\): <@f2> 10 → lost/);
+  assert.match(round.reply.embed.description!, /11\/2 · 25 min · first blood · quadra kill/);
+  assert.match(round.reply.embed.fields![2]!.value, /Kills over 8\.5\*\* 1\.9× \(11 \(over\)\): <@f1> 100 → \*\*\+90\*\*/);
+  assert.match(round.reply.embed.fields![2]!.value, /First blood: yes\*\* 6× \(got it\)/);
 
   const h = service.bets.historyReply('g1', 'f1');
   assert.match(h.embed.description!, /\*\*3\/3\*\* bets won \(100%\)/);
