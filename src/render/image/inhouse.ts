@@ -41,8 +41,8 @@ export async function renderInhouse(m: Matchup, assets: AssetSource | null, resu
   ctx.fillText(result ? `5v5 · ${result.winner === 'blue' ? 'Blue' : 'Red'} team won` : `5v5 · ${MODE_TITLE[m.mode]}`, PAD + 8, 44);
   ctx.fillStyle = C.sub;
   ctx.font = font(400, 16);
-  const gap = Math.round(Math.abs(m.blueAvg - m.redAvg));
-  ctx.fillText(`${MODE_TITLE[m.mode]} · ${m.onMain} of 10 on their main role · average ranks ${gap} LP apart`, PAD + 8, 70);
+  const gap = Math.round(m.gap);
+  ctx.fillText(`${MODE_TITLE[m.mode]} · ${m.onMain} of 10 on their main role · ${m.balance === 'rating' ? `balanced by 5v5 rating, ${gap} apart` : `balanced by rank, ${gap} LP apart`}`, PAD + 8, 70);
 
   ([['BLUE TEAM', m.blue, m.blueAvg, BLUE, 'blue'], ['RED TEAM', m.red, m.redAvg, RED, 'red']] as const).forEach(([label0, team, avg, color, side], k) => {
     const label = result ? `${label0} · ${result.winner === side ? 'WON' : 'LOST'}` : label0;

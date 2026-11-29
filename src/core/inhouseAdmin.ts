@@ -2,7 +2,7 @@ import type { PlayerRow, Repo } from '../db/repo.ts';
 import { renderInhouse } from '../render/image/inhouse.ts';
 import type { RiotClient } from '../riot/client.ts';
 import { FIVES_QUEUE_TYPE } from '../riot/types.ts';
-import { ForcedRolesError, generate, MODES, parseRole, rankValue, ratingChanges, ROLE_LABEL, ROLES, type InhousePlayer, type Matchup, type Mode, type Role, type Seat } from './inhouse.ts';
+import { ForcedRolesError, generate, MODES, parseRole, rankValue, ratingChanges, ROLE_LABEL, ROLES, type Balance, type InhousePlayer, type Matchup, type Mode, type Role, type Seat } from './inhouse.ts';
 import { rankAt } from '../render/image/lpGraph.ts';
 import { formatRank, formatTierDiv, type Rank } from './rank.ts';
 import { UserError, type Reply, type Service } from './service.ts';
@@ -196,7 +196,7 @@ export class InhouseAdmin {
   }
 
   /**
-   * The pool panel: who's playing now, with menus to pick from the list (25 names per menu)
+   * The pool panel: who's playing now, with menus to pick from the list (25 names per menu, 75 max)
    * and buttons to generate or clear. Picking in a menu sets the pool for those names.
    */
   pool(note?: string): Reply {
@@ -217,7 +217,7 @@ export class InhouseAdmin {
       },
       files: [],
       components: [
-        ...chunks.slice(0, 4).map((c, k) => ({
+        ...chunks.slice(0, 3).map((c, k) => ({
           type: 1,
           components: [{
             type: 3,
@@ -239,6 +239,12 @@ export class InhouseAdmin {
             { type: 2, style: 1, label: 'Generate teams', custom_id: `${INHOUSE_PREFIX}new:tryhard`, disabled: !ready },
             { type: 2, style: 2, label: 'Random', custom_id: `${INHOUSE_PREFIX}new:random`, disabled: !ready },
             { type: 2, style: 2, label: 'Off-role', custom_id: `${INHOUSE_PREFIX}new:offrole`, disabled: !ready },
+          ],
+        },
+        {
+          type: 1,
+          components: [
+            this.balanceButton(`${INHOUSE_PREFIX}balpool`),
             { type: 2, style: 2, label: 'Force roles', custom_id: `${INHOUSE_PREFIX}force`, disabled: !inPool.length },
             { type: 2, style: 4, label: 'Clear pool', custom_id: `${INHOUSE_PREFIX}clear`, disabled: !inPool.length },
           ],
@@ -370,13 +376,13 @@ export class InhouseAdmin {
     await this.refreshRanks(pool);
     let m: Matchup;
     try {
-      m = generate(pool.map((p) => this.toPlayer(p)), mode);
+      m = generate(pool.map((p) => this.toPlayer(p)), mode, Math.random, this.balance());
     } catch (e) {
       if (e instanceof ForcedRolesError) throw new UserError(e.message);
       throw e;
     }
     const seats = (t: Seat[]) => JSON.stringify(t.map((x) => ({ puuid: x.player.puuid, role: x.role })));
-    const id = this.d.repo.inhouseMatchCreate({ mode, blue: seats(m.blue), red: seats(m.red) }, this.d.now());
+    const id = this.d.repo.inhouseMatchCreate({ mode, blue: seats(m.blue), red: seats(m.red), balance: m.balance }, this.d.now());
     return this.matchReply(id);
   }
 
@@ -395,12 +401,16 @@ export class InhouseAdmin {
       return { player: this.toPlayer(p), role: s.role };
     });
     const blue = team(row.blue), red = team(row.red);
+    const result = row.winner ? { winner: row.winner, deltas: JSON.parse(row.deltas ?? '{}') as Record<string, number> } : null;
     const avg = (t: Seat[]) => t.reduce((s, x) => s + (rankValue(x.player.rank) ?? 1200), 0) / 5;
+    // ratings as they were when the teams were made (a result has moved them since)
+    const ratingAvg = (t: Seat[]) => t.reduce((s, x) => s + x.player.rating - (result?.deltas[x.player.puuid] ?? 0), 0) / 5;
+    const balance = (row.balance === 'rating' ? 'rating' : 'rank') as Balance;
     const m: Matchup = {
-      mode: row.mode as Mode, blue, red, blueAvg: avg(blue), redAvg: avg(red),
+      mode: row.mode as Mode, balance, blue, red, blueAvg: avg(blue), redAvg: avg(red),
+      gap: Math.abs(balance === 'rating' ? ratingAvg(blue) - ratingAvg(red) : avg(blue) - avg(red)),
       onMain: [...blue, ...red].filter((s) => s.player.main === s.role).length, bench: [],
     };
-    const result = row.winner ? { winner: row.winner, deltas: JSON.parse(row.deltas ?? '{}') as Record<string, number> } : null;
     const png = await renderInhouse(m, this.d.service.assetSource(), result);
     const rerolls = {
       type: 1,
@@ -411,6 +421,8 @@ export class InhouseAdmin {
           : k === row.mode ? `Reroll ${k}` : k === 'offrole' ? 'Off-role' : k.charAt(0).toUpperCase() + k.slice(1),
       })),
     };
+    // balance toggle: switches the setting; on an open game it also makes new teams with it
+    rerolls.components.push(this.balanceButton(`${INHOUSE_PREFIX}bal:${id}`));
     const outcome = result
       ? { type: 1, components: [{ type: 2, style: 2, label: 'Undo result', custom_id: `${INHOUSE_PREFIX}undo:${id}` }] }
       : {
@@ -425,6 +437,27 @@ export class InhouseAdmin {
       files: [{ name: '5v5.png', data: png }],
       components: [outcome, rerolls],
     };
+  }
+
+  /** How teams are balanced from now on (kept across restarts): rank or 5v5 rating. */
+  balance(): Balance {
+    return this.d.repo.getKv('inhouse_balance') === 'rating' ? 'rating' : 'rank';
+  }
+  private balanceButton(customId: string) {
+    const b = this.balance();
+    return { type: 2, style: b === 'rating' ? 1 : 2, custom_id: customId, label: b === 'rating' ? 'Balance: 5v5 rating' : 'Balance: rank' };
+  }
+  /** The toggle on a team card: flip the setting; an undecided game is rerolled with it. */
+  async toggleBalance(matchId: number): Promise<Reply> {
+    this.d.repo.setKv('inhouse_balance', this.balance() === 'rating' ? 'rank' : 'rating');
+    const row = this.d.repo.inhouseMatch(matchId);
+    if (row && !row.winner) return this.generate(row.mode as Mode);
+    return this.matchReply(matchId);
+  }
+  /** The toggle on the pool panel: flip the setting, show the panel again. */
+  toggleBalancePanel(): Reply {
+    this.d.repo.setKv('inhouse_balance', this.balance() === 'rating' ? 'rank' : 'rating');
+    return this.pool(`Teams are now balanced by **${this.balance() === 'rating' ? '5v5 rating' : 'rank'}**.`);
   }
 
   /** Blue won / Red won: rating for everyone (half on your main role). Pressing the other side switches it. */

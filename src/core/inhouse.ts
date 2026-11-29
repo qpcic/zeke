@@ -45,8 +45,13 @@ export interface InhousePlayer {
   allowed?: Role[];
 }
 export interface Seat { player: InhousePlayer; role: Role }
+/** What "close teams" means: average rank (LP) or average 5v5 rating. */
+export type Balance = 'rank' | 'rating';
 export interface Matchup {
   mode: Mode;
+  balance: Balance;
+  /** gap between the teams in what was balanced (LP or rating points) */
+  gap: number;
   blue: Seat[]; // in role order
   red: Seat[];
   blueAvg: number; // absolute LP
@@ -59,6 +64,8 @@ export interface Matchup {
 const UNRANKED_DEFAULT = 1200;
 /** Splits whose average-rank gap is this close to the best one count as equally good. */
 const TOLERANCE_LP = 30;
+/** Same for 5v5 rating (points). */
+const TOLERANCE_RATING = 15;
 
 const PERMS: number[][] = (() => {
   const out: number[][] = [];
@@ -86,14 +93,17 @@ export function rankValue(r: Rank | null): number | null {
   try { return absoluteLp(r); } catch { return null; }
 }
 
-export function generate(pool: InhousePlayer[], mode: Mode, rng: () => number = Math.random): Matchup {
+export function generate(pool: InhousePlayer[], mode: Mode, rng: () => number = Math.random, balance: Balance = 'rank'): Matchup {
   if (pool.length < 10) throw new Error(`Need 10 players in the pool, have ${pool.length}.`);
   const shuffled = shuffle([...pool], rng);
   const ten = shuffled.slice(0, 10);
   const bench = shuffled.slice(10);
   const ranked = ten.map((p) => rankValue(p.rank)).filter((v): v is number => v !== null).sort((a, b) => a - b);
   const fallback = ranked.length ? ranked[Math.floor(ranked.length / 2)]! : UNRANKED_DEFAULT;
-  const val = ten.map((p) => rankValue(p.rank) ?? fallback);
+  const rankVal = ten.map((p) => rankValue(p.rank) ?? fallback);
+  // what the teams are balanced on; ratings sit on a smaller scale, so "close" is tighter
+  const val = balance === 'rating' ? ten.map((p) => p.rating) : rankVal;
+  const tolerance = balance === 'rating' ? TOLERANCE_RATING : TOLERANCE_LP;
 
   // forced roles: a role assignment is only allowed if everyone gets one of theirs
   const ok = (team: number[], perm: number[]) => perm.every((r, k) => {
@@ -132,7 +142,7 @@ export function generate(pool: InhousePlayer[], mode: Mode, rng: () => number = 
     const target = mode === 'tryhard' ? Math.max(...options.map((o) => o.n)) : Math.min(...options.map((o) => o.n));
     const fit = options.filter((o) => o.n === target);
     const minDiff = Math.min(...fit.map((o) => o.diff));
-    const close = fit.filter((o) => o.diff <= minDiff + TOLERANCE_LP);
+    const close = fit.filter((o) => o.diff <= minDiff + tolerance);
     const o = close[Math.floor(rng() * close.length)]!;
     const swap = rng() < 0.5;
     blueIdx = swap ? o.b : o.a; redIdx = swap ? o.a : o.b;
@@ -142,9 +152,10 @@ export function generate(pool: InhousePlayer[], mode: Mode, rng: () => number = 
   const seats = (idx: number[], roles: number[]): Seat[] =>
     idx.map((i, k) => ({ player: ten[i]!, role: ROLES[roles[k]!]! })).sort((x, y) => ROLES.indexOf(x.role) - ROLES.indexOf(y.role));
   const blue = seats(blueIdx, blueRoles), red = seats(redIdx, redRoles);
-  const avg = (idx: number[]) => idx.reduce((s, i) => s + val[i]!, 0) / 5;
+  const avg = (v: number[], idx: number[]) => idx.reduce((s, i) => s + v[i]!, 0) / 5;
   return {
-    mode, blue, red, blueAvg: avg(blueIdx), redAvg: avg(redIdx),
+    mode, balance, gap: Math.abs(avg(val, blueIdx) - avg(val, redIdx)),
+    blue, red, blueAvg: avg(rankVal, blueIdx), redAvg: avg(rankVal, redIdx),
     onMain: [...blue, ...red].filter((s) => s.player.main === s.role).length,
     bench,
   };
