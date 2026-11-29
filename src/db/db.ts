@@ -281,6 +281,25 @@ export const MIGRATIONS: string[] = [
   -- what a 5v5 game's teams were balanced on: rank or rating
   ALTER TABLE inhouse_matches ADD COLUMN balance TEXT NOT NULL DEFAULT 'rank';
   `,
+  /* 21 */ `
+  -- bets: odds from the matchup (instead of a flat 2x), and prop bets (kills, deaths, game time, first blood)
+  ALTER TABLE bet_rounds ADD COLUMN win_odds REAL NOT NULL DEFAULT 2;
+  ALTER TABLE bet_rounds ADD COLUMN loss_odds REAL NOT NULL DEFAULT 2;
+  ALTER TABLE bet_rounds ADD COLUMN markets TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE bet_rounds ADD COLUMN outcome TEXT;  -- JSON: the focus player's kills / deaths / first blood, game minutes
+  ALTER TABLE bets ADD COLUMN odds REAL NOT NULL DEFAULT 2;
+  CREATE TABLE bet_props (
+    round_id  INTEGER NOT NULL REFERENCES bet_rounds(id) ON DELETE CASCADE,
+    user_id   TEXT NOT NULL,
+    market    TEXT NOT NULL,   -- kills | deaths | time | fb
+    side      TEXT NOT NULL,   -- over | under | yes | no
+    odds      REAL NOT NULL,
+    amount    INTEGER NOT NULL,
+    payout    INTEGER,
+    placed_at INTEGER NOT NULL,
+    PRIMARY KEY (round_id, user_id, market)
+  );
+  `,
 ];
 
 export type DB = DatabaseSync;

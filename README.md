@@ -32,7 +32,7 @@ profiles, scoreboards, daily and weekly recaps, LP graphs, server leaderboards a
 - **Peak rank:** `/peak` shows the highest rank in each queue since tracking started.
 - **Server ladder:** `/ladder` lists everyone in the server by current rank, alts included.
 - **Game log and rank posts:** every game of the tracked accounts is posted as a scoreboard the moment it's spotted and updated when the LP comes in, plus a post for every promotion and demotion.
-- **Bets:** when a tracked player starts a ranked game, Zeke posts the draft (like `/live`: ranks, premades, who they've played with and against) with **Bet Win** / **Bet Lose** buttons. Points aren't real; `/points` has the server's richest.
+- **Bets:** when a tracked player starts a ranked game, Zeke posts the draft (like `/live`: ranks, premades, who they've played with and against) with **Bet Win** / **Bet Lose** buttons at odds from the matchup, plus prop bets (kills, deaths, game time, first blood). Points aren't real; `/points` has the server's richest.
 - **Short names:** accounts Zeke already knows work with part of the name: `$r kitten` finds `ferks kitten#retro`.
 - **Solo/Duo, Flex and Ranked 5s kept separate**, and every command also works with a `$` prefix (`$p`, `$rs`, `$lb`…).
 
@@ -105,8 +105,9 @@ Every command works as a slash command and as a message with the `$` prefix. Wit
 | `/track list` | Show tracked accounts |
 | `/recap` | Daily recap: pick a channel, and every night just after midnight the day's LP leaderboard (one per queue played), a games-played leaderboard and the day's awards and rank changes are posted there. On Mondays the weekly recap follows *(Manage Server)* · `$recap #channel`, `$recap off` |
 | `/log` | Game log: pick a channel and every new ranked game of the tracked accounts is posted there as a scoreboard, once per game, plus promotions and demotions *(Manage Server)* · `$log #channel`, `$log off` |
-| `/bets #channel` | Bets: when a tracked player starts a ranked game, Zeke posts it there with **Bet Win** / **Bet Lose** buttons. Bets close after 5 minutes and pay 2x; remakes refund. Betting needs a linked account (`/link`), and anyone playing in the game can't bet on it. Points are per server and not real (everyone starts with 1000, a bailout tops broke players up to 100) *(Manage Server)* · `$bets #channel`, `$bets off` |
+| `/bets #channel` | Bets: when a tracked player starts a ranked game, Zeke posts it there with **Bet Win** / **Bet Lose** buttons. Odds come from the two teams' ranks (the underdog pays more), and a **Prop bets** menu adds over/under kills, deaths and game time (lines from the player's averages) and first blood. Bets close after 5 minutes; remakes refund. The post also shows the player's biggest fan and hater. Betting needs a linked account (`/link`), and anyone playing in the game can't bet on it. Points are per server and not real (everyone starts with 1000, a bailout tops broke players up to 100) *(Manage Server)* · `$bets #channel`, `$bets off` |
 | `/points [@user]` | Bet points, record and the richest in the server · `$points`, `$pts`, `$bal` |
+| `/bethistory [@user]` | Your last bets with results, hit rate, net points, best and worst bet, and who you back or bet against most · `$bethistory`, `$bh`, `$mybets` |
 | `/server` | Tracked accounts, timezone, and the recap and game log channels |
 
 **Good to know**
