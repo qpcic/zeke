@@ -1,6 +1,7 @@
 import { championName, type AssetSource } from '../assets/ddragon.ts';
 import type { BetRoundRow, BetRow, PropRow, Repo } from '../db/repo.ts';
-import { absoluteLp, type Rank } from './rank.ts';
+import { absoluteLp, formatRank, type Rank } from './rank.ts';
+import { rankAt } from '../render/image/lpGraph.ts';
 import { QUEUE_LABEL } from '../riot/types.ts';
 import type { PlayerRow } from '../db/repo.ts';
 import type { CurrentGameInfo } from '../riot/types.ts';
@@ -33,9 +34,21 @@ const PROP_SAMPLE = 20;
 const RANK_FRESH_MS = 12 * 3_600_000;
 const QUEUE_TYPE: Record<number, string> = { 420: 'RANKED_SOLO_5x5', 440: 'RANKED_FLEX_SR' };
 
-export type MarketKey = 'kills' | 'deaths' | 'time' | 'fb';
+export type MarketKey = 'kills' | 'deaths' | 'time' | 'fb' | 'triple' | 'quadra' | 'penta';
 export interface Market { key: MarketKey; line?: number; odds: Record<string, number> }
-interface Outcome { kills: number; deaths: number; fb: boolean; minutes: number }
+/** multi: biggest multikill in the game (0, 3, 4 or 5); older rounds don't have it */
+interface Outcome { kills: number; deaths: number; fb: boolean; minutes: number; multi?: number }
+
+/**
+ * Multikill props ("gets a triple kill or better" etc.): the chance is the player's own rate over
+ * their recent games, pulled towards a typical rate so a short history doesn't give silly odds.
+ */
+const MULTI: { key: 'triple' | 'quadra' | 'penta'; size: number; prior: number; maxOdds: number }[] = [
+  { key: 'triple', size: 3, prior: 0.15, maxOdds: 15 },
+  { key: 'quadra', size: 4, prior: 0.03, maxOdds: 50 },
+  { key: 'penta', size: 5, prior: 0.006, maxOdds: 150 },
+];
+const MULTI_PRIOR_GAMES = 10;
 
 /** Odds in 0.05 steps, at least 1.05x. */
 const odds = (p: number) => Math.max(1.05, Math.round((1 / p) * 20) / 20);
@@ -51,7 +64,7 @@ export class BetError extends Error {}
 /** The draft image is attached once, when the round is posted; later edits keep it. */
 export const DRAFT_FILE = 'draft.png';
 
-interface Who { puuid: string; name: string; champion: string }
+interface Who { puuid: string; name: string; champion: string; icon?: string }
 
 export class Bets {
   constructor(
@@ -88,7 +101,10 @@ export class Bets {
         const tracked = new Map(this.repo.trackedInGuild(guild.guild_id).map((p) => [p.puuid, p]));
         const who = (team: number): Who[] => game.participants
           .filter((p) => p.teamId === team && p.puuid && tracked.has(p.puuid))
-          .map((p) => ({ puuid: p.puuid!, name: tracked.get(p.puuid!)!.game_name, champion: championName(sd, p.championId, '') }));
+          .map((p) => ({
+            puuid: p.puuid!, name: tracked.get(p.puuid!)!.game_name, champion: championName(sd, p.championId, ''),
+            icon: sd && this.assets ? this.assets.championUrl(sd, p.championId, '') : undefined,
+          }));
         const players = who(me.teamId);
         const opponents = who(me.teamId === 100 ? 200 : 100);
         const id = this.repo.createBetRound({
@@ -110,13 +126,13 @@ export class Bets {
           const png = d?.png ?? null;
           if (d?.history) this.repo.setBetRoundHistory(id, d.history);
           // the draft looked up everyone's rank, so the odds come from the rank cache
-          const p = this.winChance(game, me.teamId, queueId);
-          this.repo.setBetRoundOdds(id, odds(p), odds(1 - p), JSON.stringify(this.markets(player.puuid)));
+          const w = this.winChance(game, me.teamId, queueId);
+          const avgText = (v: number | null) => (v === null ? '?' : formatRank(rankAt(Math.round(v)) as Rank));
+          this.repo.setBetRoundOdds(id, odds(w.p), odds(1 - w.p), JSON.stringify(this.markets(player.puuid)),
+            JSON.stringify({ p: Math.round(w.p * 100), mine: avgText(w.mine), theirs: avgText(w.theirs) }));
           const reply = this.roundReply(this.repo.getBetRound(id)!);
-          if (png) {
-            reply.embed.image = { url: `attachment://${DRAFT_FILE}` };
-            reply.files = [{ name: DRAFT_FILE, data: png }];
-          }
+          // the draft goes on the message as its own image: Discord shows it much bigger than inside the embed
+          if (png) reply.files = [{ name: DRAFT_FILE, data: png }];
           const messageId = await this.poster.send(guild.bet_channel_id, reply);
           this.repo.setBetRoundMessage(id, messageId, !!png);
         } catch (e) {
@@ -137,7 +153,10 @@ export class Bets {
       if (row && (match || !this.repo.propsFor(r.id).length || now - r.opened_at > ROUND_TTL_MS)) {
         const me = match?.info.participants.find((x) => x.puuid === r.puuid);
         const outcome: Outcome | null = match && me
-          ? { kills: me.kills, deaths: me.deaths, fb: !!me.firstBloodKill, minutes: match.info.gameDuration / 60 }
+          ? {
+              kills: me.kills, deaths: me.deaths, fb: !!me.firstBloodKill, minutes: match.info.gameDuration / 60,
+              multi: me.pentaKills > 0 ? 5 : me.quadraKills > 0 ? 4 : me.tripleKills > 0 ? 3 : 0,
+            }
           : null;
         this.settle(r, row.remake ? 'remake' : row.win ? 'win' : 'loss', outcome);
       } else if (now - r.opened_at > ROUND_TTL_MS) {
@@ -245,7 +264,7 @@ export class Bets {
   }
 
   /** Chance the focus team wins, from both teams' average rank (unranked count as the lobby median). */
-  private winChance(game: CurrentGameInfo, team: number, queueId: number): number {
+  private winChance(game: CurrentGameInfo, team: number, queueId: number): { p: number; mine: number | null; theirs: number | null } {
     const qt = QUEUE_TYPE[queueId] ?? 'RANKED_PREMADE_5x5';
     const ps = game.participants.filter((p) => p.puuid && !p.bot);
     const cached = this.repo.rankCache(ps.map((p) => p.puuid!), qt, this.now() - RANK_FRESH_MS);
@@ -257,12 +276,15 @@ export class Bets {
     };
     const vals = ps.map((p) => ({ team: p.teamId, v: value(p.puuid!) }));
     const known = vals.map((x) => x.v).filter((v): v is number => v !== null).sort((a, b) => a - b);
-    if (known.length < 4) return 0.5;
+    // shown averages: ranked players only (like /live)
+    const shown = (t: number) => { const xs = vals.filter((x) => x.team === t && x.v !== null).map((x) => x.v!); return xs.length ? xs.reduce((s, v) => s + v, 0) / xs.length : null; };
+    const other = team === 100 ? 200 : 100;
+    if (known.length < 4) return { p: 0.5, mine: shown(team), theirs: shown(other) };
     const median = known[Math.floor(known.length / 2)]!;
     const avg = (t: number) => { const xs = vals.filter((x) => x.team === t).map((x) => x.v ?? median); return xs.reduce((s, v) => s + v, 0) / Math.max(1, xs.length); };
-    const diff = avg(team) - avg(team === 100 ? 200 : 100);
+    const diff = avg(team) - avg(other);
     const p = 1 / (1 + 10 ** (-diff / ODDS_SCALE));
-    return Math.min(P_MAX, Math.max(P_MIN, p));
+    return { p: Math.min(P_MAX, Math.max(P_MIN, p)), mine: shown(team), theirs: shown(other) };
   }
 
   /** Prop lines from the player's recent stored games (their averages, so both sides are fair). */
@@ -280,6 +302,11 @@ export class Bets {
       { key: 'deaths', line: line(avg((x) => x.me.deaths, 5)), odds: ou },
       { key: 'time', line: line(avg((x) => x.min, 29)), odds: ou },
       { key: 'fb', odds: { ...FB_ODDS } },
+      ...MULTI.map((x) => {
+        const hits = mine.filter((g) => (g.me.pentaKills > 0 ? 5 : g.me.quadraKills > 0 ? 4 : g.me.tripleKills > 0 ? 3 : 0) >= x.size).length;
+        const p = (hits + x.prior * MULTI_PRIOR_GAMES) / (mine.length + MULTI_PRIOR_GAMES);
+        return { key: x.key, odds: { yes: Math.min(x.maxOdds, Math.max(1.5, Math.round(1 / p))) } } as Market;
+      }),
     ];
   }
 
@@ -310,65 +337,85 @@ export class Bets {
     };
   }
 
-  /** The round post: who's playing, odds and pots, props, fans, and the result once it's in. */
+  /**
+   * The round post. Header: who, champion, queue, win chance and the two teams' average rank.
+   * Empty pots and unbet props are left out (the buttons and the props menu already show the odds);
+   * the draft image sits on the message itself, under the embed, until the game is decided.
+   */
   roundReply(r: BetRoundRow): Reply {
     const players = JSON.parse(r.players) as Who[];
     const opponents = JSON.parse(r.opponents) as Who[];
+    const focusWho = players.find((w) => w.puuid === r.puuid) ?? players[0];
     const focus = this.focusName(r);
+    const champ = focusWho?.champion ? ` · ${focusWho.champion}` : '';
     const bets = this.repo.betsFor(r.id);
     const props = this.repo.propsFor(r.id);
     const markets = JSON.parse(r.markets) as Market[];
     const outcome = r.outcome ? (JSON.parse(r.outcome) as Outcome) : null;
+    const matchup = r.matchup ? (JSON.parse(r.matchup) as { p: number; mine: string; theirs: string }) : null;
     const settled = r.status === 'settled';
+    const live = r.status === 'open' || r.status === 'locked';
+    const queue = (QUEUE_LABEL[r.queue_id] ?? 'Ranked').replace(/^Ranked /, '');
     const side = (s: 'win' | 'loss') => bets.filter((b) => b.side === s);
     const sum = (bs: { amount: number }[]) => bs.reduce((n, b) => n + b.amount, 0);
     const paid = (b: { amount: number; payout: number | null }) =>
       b.payout !== null && settled ? (b.payout ? ` → **+${b.payout - b.amount}**` : ' → lost') : '';
-    const list = (bs: BetRow[]) => bs.length ? bs.map((b) => `<@${b.user_id}> ${b.amount}${paid(b)}`).join('\n').slice(0, 1000) : '—';
-    const names = (ws: Who[]) => ws.map((w) => `**${w.name}**${w.champion ? ` (${w.champion})` : ''}`).join(', ');
-    const queue = QUEUE_LABEL[r.queue_id] ?? 'Ranked';
-    const head = `${names(players)} ${players.length > 1 ? 'are' : 'is'} in a ${queue} game` +
-      (opponents.length ? `, against ${names(opponents)}` : '') + '.';
-    const fav = r.win_odds < r.loss_odds ? `${focus}'s team is the favourite` : r.win_odds > r.loss_odds ? `${focus}'s team is the underdog` : 'Even matchup';
-    const title =
-      settled ? (r.result === 'win' ? `✅ ${focus} won` : `❌ ${focus} lost`)
-      : r.status === 'void' ? (r.result === 'remake' ? '↩️ Remake · bets refunded' : '↩️ No result · bets refunded')
-      : r.status === 'locked' ? '🔒 Bets closed · game in progress'
-      : '🎲 Bets open';
-    const all = [...bets, ...props];
-    const status =
-      r.status === 'open' ? `${fav} (by rank). Bets close <t:${Math.floor(r.closes_at / 1000)}:R>.`
-      : r.status === 'locked' ? 'Waiting for the result.'
-      : settled ? `${all.filter((b) => b.payout).length} of ${all.length} bet${all.length === 1 ? '' : 's'} paid out.`
-      : 'Everyone got their points back.';
-    const live = r.status === 'open' || r.status === 'locked';
-    const fans = live ? this.fanLine(r) : '';
+    const list = (bs: BetRow[]) => (bs.length ? bs.map((b) => `<@${b.user_id}> ${b.amount}${paid(b)}`).join('\n').slice(0, 1000) : '—');
 
-    // props: one line per market with its bets (and the result once it's in)
-    const propLines = markets.map((m) => {
-      const ps = props.filter((p) => p.market === m.key);
-      const res = outcome && settled ? propResult(m, outcome) : '';
-      const label = m.key === 'fb' ? `${focus} first blood` : m.key === 'time' ? `Game ${m.line} min` : `${focus} ${m.line} ${m.key}`;
-      const sides = Object.keys(m.odds).map((sd) => {
-        const xs = ps.filter((p) => p.side === sd);
-        return `${sd} ${fmtOdds(m.odds[sd]!)}${xs.length ? `: ${xs.map((p: PropRow) => `<@${p.user_id}> ${p.amount}${paid(p)}`).join(', ')}` : ''}`;
-      });
-      return `**${label}**${res ? ` → ${res}` : ''} · ${sides.join(' · ')}`;
-    });
+    const title =
+      settled ? `${r.result === 'win' ? '✅' : '❌'} ${focus} ${r.result === 'win' ? 'won' : 'lost'}${champ}`
+      : r.status === 'void' ? `↩️ ${focus}${champ} · ${r.result === 'remake' ? 'remake' : 'no result'}, bets refunded`
+      : r.status === 'locked' ? `🔒 ${focus}${champ} · ${queue} · game in progress`
+      : `🎲 ${focus}${champ} · ${queue}`;
+
+    // line 1: win chance and averages; line 2: teammates / opponents worth knowing; then state
+    const chance = matchup
+      ? `**${matchup.p}%** to win · ${matchup.mine} vs ${matchup.theirs}`
+      : r.win_odds === r.loss_odds ? 'Even matchup' : '';
+    const withThem = players.filter((w) => w.puuid !== r.puuid);
+    const people = [
+      withThem.length ? `with ${withThem.map((w) => `**${w.name}**${w.champion ? ` (${w.champion})` : ''}`).join(', ')}` : '',
+      opponents.length ? `against ${opponents.map((w) => `**${w.name}**${w.champion ? ` (${w.champion})` : ''}`).join(', ')}` : '',
+    ].filter(Boolean).join(' · ');
+    const all = [...bets, ...props];
+    const state =
+      r.status === 'open' ? `${all.length ? '' : 'No bets yet · '}closes <t:${Math.floor(r.closes_at / 1000)}:R>`
+      : r.status === 'locked' ? (all.length ? 'Bets closed · waiting for the result' : 'Nobody bet on this one')
+      : settled ? `${all.filter((b) => b.payout).length} of ${all.length} bet${all.length === 1 ? '' : 's'} paid out${outcome ? ` · ${outcome.kills}/${outcome.deaths} · ${Math.round(outcome.minutes)} min${outcome.fb ? ' · first blood' : ''}${outcome.multi ? ` · ${['', '', '', 'triple', 'quadra', 'PENTA'][outcome.multi]} kill` : ''}` : ''}`
+      : 'Everyone got their points back';
+    const fans = live ? this.fanLine(r) : '';
+    const description = [
+      live && chance ? chance : '',
+      people,
+      state,
+      fans,
+      live && r.history ? `\n${r.history}` : '',
+    ].filter(Boolean).join('\n');
+
+    // props: only the ones somebody took, short labels
+    const propLines = markets.flatMap((m) => Object.keys(m.odds).flatMap((sd) => {
+      const xs = props.filter((p) => p.market === m.key && p.side === sd);
+      if (!xs.length) return [];
+      const res = settled && outcome ? ` (${propResult(m, outcome)})` : '';
+      return [`**${shortProp(m, sd)}** ${fmtOdds(m.odds[sd]!)}${res}: ${xs.map((p: PropRow) => `<@${p.user_id}> ${p.amount}${paid(p)}`).join(', ')}`];
+    }));
+    const fields = [
+      ...(bets.length ? [
+        { name: `🟩 Win ${fmtOdds(r.win_odds)} · ${sum(side('win'))} pts`, value: list(side('win')), inline: true },
+        { name: `🟥 Lose ${fmtOdds(r.loss_odds)} · ${sum(side('loss'))} pts`, value: list(side('loss')), inline: true },
+      ] : []),
+      ...(propLines.length ? [{ name: `🎯 Props · ${sum(props)} pts`, value: propLines.join('\n').slice(0, 1020), inline: false }] : []),
+    ];
     return {
       embed: {
         title,
         color: settled ? (r.result === 'win' ? 0x3fb950 : 0xf85149) : r.status === 'void' ? 0x8b949e : 0xf5c542,
-        description: `${head}\n${status}${fans ? `\n${fans}` : ''}${live && r.history ? `\n\n${r.history}` : ''}`,
-        fields: [
-          { name: `🟩 Win ${fmtOdds(r.win_odds)} · ${sum(side('win'))} pts`, value: list(side('win')), inline: true },
-          { name: `🟥 Lose ${fmtOdds(r.loss_odds)} · ${sum(side('loss'))} pts`, value: list(side('loss')), inline: true },
-          ...(markets.length ? [{ name: `🎯 Props${props.length ? ` · ${sum(props)} pts` : ''}`, value: propLines.join('\n').slice(0, 1020), inline: false }] : []),
-        ],
-        footer: { text: `Points aren't real · /points for your balance · /bethistory for your bets` },
-        // the draft stays while the game runs; once it's decided the post is just the result
-        ...(r.has_draft && live ? { image: { url: `attachment://${DRAFT_FILE}` } } : {}),
+        description,
+        ...(fields.length ? { fields } : {}),
+        ...(focusWho?.icon ? { thumbnail: { url: focusWho.icon } } : {}),
+        footer: { text: `Points aren't real · /points · /bethistory` },
       },
+      // the draft image (on the message) goes once the game is decided
       ...(r.has_draft && !live ? { clearAttachments: true } : {}),
       files: [],
       components: r.status === 'open'
@@ -378,7 +425,7 @@ export class Bets {
               components: [
                 { type: 2, style: 3, label: `Bet Win ${fmtOdds(r.win_odds)}`, custom_id: `${BET_PREFIX}w:${r.id}` },
                 { type: 2, style: 4, label: `Bet Lose ${fmtOdds(r.loss_odds)}`, custom_id: `${BET_PREFIX}l:${r.id}` },
-                { type: 2, style: 2, label: 'My points', custom_id: `${BET_PREFIX}p:${r.id}` },
+                { type: 2, style: 2, label: '💰 Balance', custom_id: `${BET_PREFIX}p:${r.id}` },
               ],
             },
             ...(markets.length ? [{
@@ -386,8 +433,9 @@ export class Bets {
               components: [{
                 type: 3, custom_id: `${BET_PREFIX}prop:${r.id}`, placeholder: '🎯 Prop bets…', min_values: 1, max_values: 1,
                 options: markets.flatMap((m) => Object.keys(m.odds).map((sd) => ({
-                  label: `${propLabel(m, sd, focus)} · ${fmtOdds(m.odds[sd]!)}`.slice(0, 100),
+                  label: `${shortProp(m, sd)} · ${fmtOdds(m.odds[sd]!)}`.slice(0, 100),
                   value: `${m.key}:${sd}`,
+                  description: `${propLabel(m, sd, focus)}`.slice(0, 100),
                 }))),
               }],
             }] : []),
@@ -465,6 +513,8 @@ export function parseAmount(input: string, balance: number): number | null {
 export function propWon(m: Market | undefined, side: string, o: Outcome): boolean | null {
   if (!m) return null;
   if (m.key === 'fb') return side === 'yes' ? o.fb : !o.fb;
+  const size = MULTI.find((x) => x.key === m.key)?.size;
+  if (size) return o.multi === undefined ? null : side === 'yes' ? o.multi >= size : o.multi < size;
   const v = m.key === 'kills' ? o.kills : m.key === 'deaths' ? o.deaths : o.minutes;
   if (m.line === undefined) return null;
   return side === 'over' ? v > m.line : v < m.line;
@@ -473,12 +523,25 @@ export function propWon(m: Market | undefined, side: string, o: Outcome): boolea
 /** "9 (over)", "yes", "31 min (over)" */
 export function propResult(m: Market, o: Outcome): string {
   if (m.key === 'fb') return o.fb ? 'got it' : 'no';
+  const size = MULTI.find((x) => x.key === m.key)?.size;
+  if (size) return (o.multi ?? 0) >= size ? 'yes!' : 'no';
   const v = m.key === 'kills' ? o.kills : m.key === 'deaths' ? o.deaths : Math.round(o.minutes);
   return `${v}${m.key === 'time' ? ' min' : ''} (${m.line !== undefined && (m.key === 'time' ? o.minutes : v) > m.line ? 'over' : 'under'})`;
 }
 
+/** "Kills over 6.5", "Game under 30.5 min", "First blood: yes" */
+export function shortProp(m: Market, side: string): string {
+  if (m.key === 'fb') return `First blood: ${side}`;
+  if (m.key === 'triple' || m.key === 'quadra' || m.key === 'penta') return `${m.key.charAt(0).toUpperCase()}${m.key.slice(1)} kill`;
+  if (m.key === 'time') return `Game ${side} ${m.line} min`;
+  return `${m.key === 'kills' ? 'Kills' : 'Deaths'} ${side} ${m.line}`;
+}
+
 export function propLabel(m: Market, side: string, name: string): string {
   if (m.key === 'fb') return `${name} ${side === 'yes' ? 'gets' : "doesn't get"} first blood`;
+  if (m.key === 'triple') return `${name} gets a triple kill (or better)`;
+  if (m.key === 'quadra') return `${name} gets a quadra kill (or a penta)`;
+  if (m.key === 'penta') return `${name} gets a PENTAKILL`;
   if (m.key === 'time') return `Game ${side} ${m.line} min`;
   return `${name} ${side} ${m.line} ${m.key}`;
 }
