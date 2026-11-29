@@ -269,3 +269,18 @@ test('bets: points belong to the Discord user, the same in every server', async 
   assert.equal(service.bets.balance('g1', 'u1'), 500);
   assert.match(service.bets.pointsReply('g2', 'u1').embed.description!, /\*\*500\*\* points/);
 });
+
+test('$bet: how bets work, with this server\'s channel and your balance', async () => {
+  const { service } = setup();
+  const ctx = { callerId: 'u1', guildId: 'g1', canManageGuild: false };
+  assert.equal(parsePrefix('$bet', '$', ctx)!.name, 'betinfo');
+  let r = await runCommand(service, { ...ctx, style: '$', name: 'betinfo' });
+  assert.match(r.embed.description!, /Bets are off in this server.*`\$bets #channel`/);
+  service.setBetChannel('g1', '777');
+  r = await runCommand(service, { ...ctx, style: '$', name: 'betinfo' });
+  assert.match(r.embed.description!, /posts it in <#777>/);
+  assert.match(r.embed.description!, /You have \*\*1,000\*\* points/);
+  const text = JSON.stringify(r.embed.fields);
+  assert.match(text, /closes \*\*4 minutes\*\* after the post/);
+  assert.match(text, /Triple \/ quadra \/ penta/);
+});
