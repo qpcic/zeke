@@ -9,6 +9,7 @@ import { absoluteLp, compareDivision, type Rank } from './rank.ts';
 
 const IDS_FALLBACK_MS = 15 * 60_000; // check the match list at least this often without a spectator hint
 const POST_GAME_MS = 10 * 60_000; // keep checking this long after a game ends (match-v5 lags a bit)
+const POST_GAME_LIST_MS = 110_000; // …with the match list at most this often
 const IN_GAME_MAX_MS = 60 * 60_000; // in a game this long without a list check: check anyway
 
 export interface TrackerOptions {
@@ -25,7 +26,7 @@ export interface TrackerOptions {
  */
 export function pollIntervalMs(lastActivity: number, now: number, hasPending: boolean, anchored: boolean): number {
   if (hasPending) return 0;
-  if (now - lastActivity < 3 * 3600_000) return 0; // in a session: every tick
+  if (now - lastActivity < 3 * 3600_000) return 0; // in a session: every tick (1 min)
   // A ranked game takes >15 min, so 10 min keeps per-game LP exact for linked/tracked accounts.
   // Accounts that were only looked up are checked less often; worst case two games get batched.
   return anchored ? 10 * 60_000 : 30 * 60_000;
@@ -220,7 +221,9 @@ export class Tracker {
       return sinceList >= IN_GAME_MAX_MS;
     }
     const seen = this.seenInGame.get(player.puuid);
-    if (seen !== undefined && now - seen < POST_GAME_MS) return true;
+    // just left a game: look for it, but not more than every ~2 min (ticks are every minute;
+    // the match list is the busy limit, spectator isn't)
+    if (seen !== undefined && now - seen < POST_GAME_MS) return sinceList >= POST_GAME_LIST_MS;
     if (seen !== undefined) this.seenInGame.delete(player.puuid);
     return sinceList >= IDS_FALLBACK_MS;
   }
