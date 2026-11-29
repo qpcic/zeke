@@ -138,12 +138,12 @@ export class Repo {
       ORDER BY p.game_name COLLATE NOCASE
     `).all() as unknown as (PlayerRow & { main_role: string; in_pool: number; rating: number; wins: number; losses: number; forced_roles: string })[];
   }
-  inhouseMatchCreate(m: { mode: string; blue: string; red: string }, at: number): number {
-    return Number(this.db.prepare('INSERT INTO inhouse_matches (created_at, mode, blue, red) VALUES (?, ?, ?, ?)').run(at, m.mode, m.blue, m.red).lastInsertRowid);
+  inhouseMatchCreate(m: { mode: string; blue: string; red: string; balance?: string }, at: number): number {
+    return Number(this.db.prepare('INSERT INTO inhouse_matches (created_at, mode, blue, red, balance) VALUES (?, ?, ?, ?, ?)').run(at, m.mode, m.blue, m.red, m.balance ?? 'rank').lastInsertRowid);
   }
   inhouseMatch(id: number) {
     return this.db.prepare('SELECT * FROM inhouse_matches WHERE id = ?').get(id) as
-      { id: number; created_at: number; mode: string; blue: string; red: string; winner: 'blue' | 'red' | null; deltas: string | null; decided_at: number | null } | undefined;
+      { id: number; created_at: number; mode: string; blue: string; red: string; winner: 'blue' | 'red' | null; deltas: string | null; decided_at: number | null; balance: string } | undefined;
   }
   /**
    * Set (winner) or clear (null) a game's result, applying the rating changes and W/L in one go.

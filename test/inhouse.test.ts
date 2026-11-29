@@ -103,7 +103,7 @@ test('$admin 5v5: list, pool (max 10, menus), generate, winner, rating, undo', a
   const rows = g.components as { components: { custom_id: string }[] }[];
   const winBlue = rows[0]!.components[0]!.custom_id;
   assert.match(winBlue, /^ih:win:\d+:blue$/);
-  assert.deepEqual(rows[1]!.components.map((c) => c.custom_id), ['ih:tryhard', 'ih:random', 'ih:offrole']);
+  assert.deepEqual(rows[1]!.components.map((c) => c.custom_id), ['ih:tryhard', 'ih:random', 'ih:offrole', `ih:bal:${winBlue.split(':')[2]}`]);
   const id = Number(winBlue.split(':')[2]);
 
   const done = await ih.setWinner(id, 'blue');
@@ -202,4 +202,38 @@ test('$admin 5v5: rank blends Solo/Duo with Flex and 5s at half weight', async (
   mock.addAccount('Flexonly', 'EUW', 'EUW1', [{ queueType: 'RANKED_FLEX_SR', tier: 'DIAMOND', rank: 'II', lp: 3, wins: 1, losses: 1 }]);
   await service.inhouse.add('Flexonly#EUW euw sup');
   assert.match(service.inhouse.list().embed.description!, /\*\*Flexonly\*\*#EUW · Diamond II 3 LP \(Flex\)/);
+});
+
+test('5v5 balance by rating: closest average rating instead of rank; toggle buttons', async () => {
+  // ranks say one thing, ratings another: balancing by rating must even out ratings
+  const pool = mk(10, [...ROLES, ...ROLES]).map((p, i) => ({ ...p, rating: i < 5 ? 1200 : 800 }));
+  for (let s = 0; s < 10; s++) {
+    const m = generate(pool, 'tryhard', mulberry32(s), 'rating');
+    const avg = (t: typeof m.blue) => t.reduce((x, y) => x + y.player.rating, 0) / 5;
+    assert.ok(Math.abs(avg(m.blue) - avg(m.red)) <= 80 + 15, `rating gap ${Math.abs(avg(m.blue) - avg(m.red))}`);
+    assert.equal(m.balance, 'rating');
+  }
+
+  const { mock, service } = setup();
+  const solo = [{ queueType: 'RANKED_SOLO_5x5', tier: 'GOLD', rank: 'II', lp: 40, wins: 10, losses: 10 }];
+  const names = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Fox', 'Golf', 'Hotel', 'India', 'Juliet'];
+  names.forEach((n) => mock.addAccount(n, 'EUW', 'EUW1', solo));
+  const roles = ['top', 'jg', 'mid', 'adc', 'sup', 'top', 'jg', 'mid', 'adc', 'sup'];
+  const ih = service.inhouse;
+  await ih.add(names.map((n, i) => `${n}#EUW euw ${roles[i]}`).join(', '));
+  const btn = (r: { components?: unknown[] }, prefix: string) => (r.components as { components: { custom_id: string; label: string }[] }[])
+    .flatMap((row) => row.components).find((c) => c.custom_id.startsWith(prefix));
+
+  assert.equal(btn(ih.pool(), 'ih:balpool')!.label, 'Balance: rank');
+  assert.match(ih.toggleBalancePanel().embed.description!, /balanced by \*\*5v5 rating\*\*/);
+  const g = await ih.generate('tryhard');
+  const bal = btn(g, 'ih:bal:')!;
+  assert.equal(bal.label, 'Balance: 5v5 rating');
+  const id = Number(bal.custom_id.split(':')[2]);
+  assert.equal(service['repo'].inhouseMatch(id)!.balance, 'rating');
+  const flipped = await ih.toggleBalance(id); // open game: new teams, balanced by rank
+  assert.equal(btn(flipped, 'ih:bal:')!.label, 'Balance: rank');
+  const id2 = Number(btn(flipped, 'ih:bal:')!.custom_id.split(':')[2]);
+  assert.notEqual(id2, id);
+  assert.equal(service['repo'].inhouseMatch(id2)!.balance, 'rank');
 });

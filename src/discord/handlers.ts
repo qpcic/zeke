@@ -134,6 +134,8 @@ export function createInteractionHandler(service: Service, log: (m: string) => v
         } else if (kind === 'force') {
           // from the pool panel: the force panel as a new message
           await i.reply(payload(ih.forcePanel()));
+        } else if (kind === 'balpool') {
+          await i.update(editPayload(ih.toggleBalancePanel()));
         } else if (kind === 'clear') {
           ih.clear();
           await i.update(editPayload(ih.pool('Pool cleared.')));
@@ -144,6 +146,7 @@ export function createInteractionHandler(service: Service, log: (m: string) => v
         } else {
           await i.deferUpdate();
           const r = kind === 'win' ? await ih.setWinner(Number(a), b === 'red' ? 'red' : 'blue')
+            : kind === 'bal' ? await ih.toggleBalance(Number(a))
             : kind === 'undo' ? await ih.undo(Number(a))
             : await ih.generate(parseMode(kind) ?? 'tryhard'); // reroll in place
           await i.editReply(editPayload(r));

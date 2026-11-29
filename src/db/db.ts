@@ -277,6 +277,10 @@ export const MIGRATIONS: string[] = [
   -- when the stored Riot ID was last confirmed (a game or account-v1): older games can't undo a rename
   ALTER TABLE players ADD COLUMN name_seen_at INTEGER NOT NULL DEFAULT 0;
   `,
+  /* 20 */ `
+  -- what a 5v5 game's teams were balanced on: rank or rating
+  ALTER TABLE inhouse_matches ADD COLUMN balance TEXT NOT NULL DEFAULT 'rank';
+  `,
 ];
 
 export type DB = DatabaseSync;
