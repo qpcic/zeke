@@ -332,6 +332,106 @@ export function createPrefixHandler(
           }
           return;
         }
+        case 'points':
+        case 'pts':
+        case 'wallet':
+        case 'wallets': {
+          const sub = (rest[0] ?? 'help').toLowerCase();
+          const userOf = (s: string | undefined) => /^<@!?(\d+)>$/.exec(s ?? '')?.[1] ?? (/^\d{15,21}$/.test(s ?? '') ? s : undefined);
+          const amountOf = (s: string | undefined) => (s && /^-?\d[\d,_]*k?$/i.test(s) ? Math.round(Number(s.replace(/[,_k]/gi, '')) * (/k$/i.test(s) ? 1000 : 1)) : NaN);
+          const fmt = (n: number) => n.toLocaleString('en-US');
+          const done = (title: string, d: string, color: number = COLORS.info) => send({ title: `💰 ${title}`, description: d, color });
+          const bets = service.bets;
+          const repo = service.repoForAdmin();
+          if (sub === 'add' || sub === 'give' || sub === 'remove' || sub === 'take' || sub === 'set') {
+            const who = rest[1]?.toLowerCase() === 'all' ? 'all' : userOf(rest[1]);
+            const n = amountOf(rest[2]);
+            if (!who || !Number.isFinite(n) || n < 0) {
+              await done('Points', `Usage: \`${prefix}admin points ${sub} <@user | all> <amount>\``, COLORS.loss);
+              return;
+            }
+            if (who === 'all') {
+              if (sub === 'set') {
+                await done('Points', `To put everyone on the same balance use \`${prefix}admin points resetall <amount> confirm\`.`, COLORS.loss);
+                return;
+              }
+              const delta = sub === 'add' || sub === 'give' ? n : -n;
+              const c = repo.walletsAddAll(delta);
+              await done('Points', `${delta >= 0 ? 'Gave' : 'Took'} **${fmt(Math.abs(delta))}** ${delta >= 0 ? 'to' : 'from'} all ${c} wallet${c === 1 ? '' : 's'}.`);
+              return;
+            }
+            const before = bets.balance('', who);
+            const after = sub === 'set' ? (repo.walletPut(who, n), n) : repo.walletAdjust(who, sub === 'add' || sub === 'give' ? n : -n, 1000);
+            await done('Points', `<@${who}>: ${fmt(before)} → **${fmt(after)}** (${after - before >= 0 ? '+' : ''}${fmt(after - before)})`);
+            return;
+          }
+          if (sub === 'reset') {
+            const who = userOf(rest[1]);
+            if (!who) {
+              await done('Points', `Usage: \`${prefix}admin points reset <@user>\` (back to 1,000)`, COLORS.loss);
+              return;
+            }
+            const before = bets.balance('', who);
+            repo.walletPut(who, 1000);
+            await done('Points', `<@${who}>: ${fmt(before)} → **1,000** (reset)`);
+            return;
+          }
+          if (sub === 'show' || sub === 'check' || sub === 'bal') {
+            const who = userOf(rest[1]);
+            if (!who) {
+              await done('Points', `Usage: \`${prefix}admin points show <@user>\``, COLORS.loss);
+              return;
+            }
+            await msg.reply({ ...payload(bets.historyReply('', who, who)), allowedMentions: { parse: [], repliedUser: false } });
+            return;
+          }
+          if (sub === 'top') {
+            const top = repo.walletTopGlobal(20);
+            const { n, total } = repo.walletCount();
+            await done('Points · richest everywhere', top.length
+              ? `${top.map((t, i) => `\`${String(i + 1).padStart(2)}.\` <@${t.user_id}> · ${fmt(t.points)}`).join('\n')}\n\n-# ${n} wallets · ${fmt(total)} points in total`
+              : 'Nobody has a wallet yet.');
+            return;
+          }
+          if (sub === 'resetall') {
+            const n = Number.isFinite(amountOf(rest[1])) ? amountOf(rest[1]) : 1000;
+            if (!rest.some((w) => w.toLowerCase() === 'confirm')) {
+              const { n: c } = repo.walletCount();
+              await done('Points', `This puts **all ${c} wallets** on ${fmt(n)} points. Bet history stays.\nRun \`${prefix}admin points resetall ${n === 1000 ? '' : `${n} `}confirm\` to do it.`, COLORS.loss);
+              return;
+            }
+            const c = repo.walletsResetAll(n);
+            await done('Points', `All ${c} wallet${c === 1 ? '' : 's'} set to **${fmt(n)}**.`);
+            return;
+          }
+          if (sub === 'wipe') {
+            if (!rest.some((w) => w.toLowerCase() === 'confirm')) {
+              await done('Points', `This deletes **every bet, prop, bet post record and wallet** (a fresh start: everyone back to 1,000, history and fan stats gone; open bet posts stop working).\nRun \`${prefix}admin points wipe confirm\` to do it.`, COLORS.loss);
+              return;
+            }
+            const r = repo.wipeBets();
+            await done('Points', `Wiped ${r.rounds} bet post${r.rounds === 1 ? '' : 's'}, ${r.bets} bet${r.bets === 1 ? '' : 's'} and ${r.wallets} wallet${r.wallets === 1 ? '' : 's'}. Everyone starts again at 1,000.`);
+            return;
+          }
+          await send({
+            title: '💰 Points (owner)',
+            color: COLORS.info,
+            description: [
+              `\`${prefix}admin points add <@user> <amount>\` give points (\`1k\` works)`,
+              `\`${prefix}admin points remove <@user> <amount>\` take points (never below 0)`,
+              `\`${prefix}admin points set <@user> <amount>\` set an exact balance`,
+              `\`${prefix}admin points reset <@user>\` back to 1,000`,
+              `\`${prefix}admin points show <@user>\` their balance, record and last bets`,
+              `\`${prefix}admin points add all <amount>\` / \`remove all <amount>\` everyone with a wallet`,
+              `\`${prefix}admin points top\` richest everywhere, plus totals`,
+              `\`${prefix}admin points resetall [amount] confirm\` everyone on the same balance (default 1,000), history kept`,
+              `\`${prefix}admin points wipe confirm\` delete all bets, history and wallets: a fresh start`,
+              '',
+              '-# Points are per Discord user, shared by every server. A user id works instead of a mention.',
+            ].join('\n'),
+          });
+          return;
+        }
         case 'names':
         case 'renames': {
           const n = await service.refreshNames();
@@ -422,6 +522,7 @@ export function createPrefixHandler(
               `\`${prefix}admin links [page]\` Discord → Riot links (10 per page)`,
               `\`${prefix}admin globallb [daily|weekly] [solo|flex|5s]\` leaderboard of every account`,
               `\`${prefix}admin remove <Name#TAG> [confirm]\` delete an account's games and links`,
+              `\`${prefix}admin points\` bet points: add, remove, set, reset, mass reset or wipe`,
               `\`${prefix}admin names\` check every linked/tracked account for a new Riot ID now (renames are also picked up from games)`,
               `\`${prefix}admin 5v5\` in-house 5v5s: list, pool, team generator (tryhard / random / offrole)`,
             ].join('\n'),

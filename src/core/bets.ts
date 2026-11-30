@@ -30,6 +30,11 @@ const ODDS_SCALE = 800;
 /** Over/under lines sit at the player's average, so both sides pay the same. */
 const OVER_UNDER_ODDS = 1.9;
 const FB_ODDS = { yes: 6, no: 1.15 } as const;
+/** Game time over/under line (minutes), the same for every game. */
+export const GAME_TIME_LINE = 34.5;
+/** Share of ranked games that go past GAME_TIME_LINE, used until a player has enough history. */
+const TIME_PRIOR = 0.25;
+const TIME_PRIOR_GAMES = 5;
 const PROP_SAMPLE = 20;
 const RANK_FRESH_MS = 12 * 3_600_000;
 const QUEUE_TYPE: Record<number, string> = { 420: 'RANKED_SOLO_5x5', 440: 'RANKED_FLEX_SR' };
@@ -287,6 +292,17 @@ export class Bets {
     return { p: Math.min(P_MAX, Math.max(P_MIN, p)), mine: shown(team), theirs: shown(other) };
   }
 
+  /**
+   * Game time is a fixed line (GAME_TIME_LINE), so its odds come from how often this player's
+   * games go past it, pulled towards a typical rate so a short history doesn't give silly odds.
+   */
+  private timeOdds(minutes: number[]): Record<string, number> {
+    const over = minutes.filter((m) => m > GAME_TIME_LINE).length;
+    const p = (over + TIME_PRIOR * TIME_PRIOR_GAMES) / (minutes.length + TIME_PRIOR_GAMES);
+    const clamp = (o: number) => Math.min(6, Math.max(1.1, o));
+    return { over: clamp(odds(p)), under: clamp(odds(1 - p)) };
+  }
+
   /** Prop lines from the player's recent stored games (their averages, so both sides are fair). */
   private markets(puuid: string): Market[] {
     const games = this.repo.cachedMatchesWith(puuid)
@@ -300,7 +316,7 @@ export class Bets {
     return [
       { key: 'kills', line: line(avg((x) => x.me.kills, 5)), odds: ou },
       { key: 'deaths', line: line(avg((x) => x.me.deaths, 5)), odds: ou },
-      { key: 'time', line: line(avg((x) => x.min, 29)), odds: ou },
+      { key: 'time', line: GAME_TIME_LINE, odds: this.timeOdds(mine.map((x) => x.min)) },
       { key: 'fb', odds: { ...FB_ODDS } },
       ...MULTI.map((x) => {
         const hits = mine.filter((g) => (g.me.pentaKills > 0 ? 5 : g.me.quadraKills > 0 ? 4 : g.me.tripleKills > 0 ? 3 : 0) >= x.size).length;
@@ -481,7 +497,8 @@ export class Bets {
           {
             name: '🎯 Prop bets',
             value: [
-              '**Kills / deaths / game time** over or under a line (the player\'s own average), 1.9×',
+              '**Kills / deaths** over or under a line (the player\'s own average), 1.9×',
+              `**Game time** over or under ${GAME_TIME_LINE} min: odds from how often their games go that long`,
               `**First blood** yes ${fmtOdds(FB_ODDS.yes)} / no ${fmtOdds(FB_ODDS.no)}`,
               '**Triple / quadra / penta kill** (or better): odds from how often the player gets one',
               'One bet per prop, and you can take several props plus Win / Lose on the same game.',

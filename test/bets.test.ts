@@ -210,6 +210,11 @@ test('bets: odds from the teams\' ranks; props settle from the game; history and
   const p1 = service.bets.placeProp(id, 'f1', 'kills', 'over', '100');
   assert.match(p1.note, /Star over 8\.5 kills\*\* at 1\.9× \(pays 190\)/);
   service.bets.placeProp(id, 'f1', 'fb', 'yes', '50');
+  // game time: fixed 34.5 min line; Star's games are 30 min, so "under" is the safe side and pays little
+  const timeUnder = menu.options.find((o) => o.value === 'time:under')!;
+  assert.match(timeUnder.label, /^Game under 34\.5 min · 1\.\d+×$/);
+  assert.match(menu.options.find((o) => o.value === 'time:over')!.label, /^Game over 34\.5 min · [3-6](\.\d+)?×$/);
+  const underOdds = Number(timeUnder.label.match(/([\d.]+)×/)![1]);
   service.bets.placeProp(id, 'f2', 'time', 'under', '200');
   // multikills: odds from Star's history (no multikills yet → typical rates)
   const opt = (v: string) => menu.options.find((o) => o.value === v)!;
@@ -233,7 +238,7 @@ test('bets: odds from the teams\' ranks; props settle from the game; history and
   // f1: 1000 − 100 − 100 − 50 + 100·odds + 190 + 300
   assert.equal(service.bets.balance('g1', 'f1'), 1000 - 250 + Math.round(100 * winOdds) + 190 + 300);
   // quadra: the triple-or-better prop wins, the penta doesn't
-  assert.equal(service.bets.balance('g1', 'f2'), 1000 - 200 + 380 - 110 + 100 * tripleOdds);
+  assert.equal(service.bets.balance('g1', 'f2'), 1000 - 200 + Math.round(200 * underOdds) - 110 + 100 * tripleOdds);
   assert.match(round.reply.embed.fields![2]!.value, /Triple kill\*\* \d+× \(yes!\)/);
   assert.match(round.reply.embed.fields![2]!.value, /Penta kill\*\* \d+× \(no\): <@f2> 10 → lost/);
   assert.match(round.reply.embed.description!, /11\/2 · 25 min · first blood · quadra kill/);

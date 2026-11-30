@@ -190,6 +190,44 @@ export class Repo {
       ORDER BY w.points DESC, w.user_id LIMIT ?
     `).all(GLOBAL_WALLET, guildId, guildId, limit) as { user_id: string; points: number }[];
   }
+  // ---- owner tools ($admin points) ----
+  /** Add (or take, with a negative delta) points; never below 0. Returns the new balance. */
+  walletAdjust(userId: string, delta: number, start: number): number {
+    this.db.prepare('INSERT OR IGNORE INTO wallets (guild_id, user_id, points) VALUES (?, ?, ?)').run(GLOBAL_WALLET, userId, start);
+    this.db.prepare('UPDATE wallets SET points = MAX(0, points + ?) WHERE guild_id = ? AND user_id = ?').run(delta, GLOBAL_WALLET, userId);
+    return (this.db.prepare('SELECT points FROM wallets WHERE guild_id = ? AND user_id = ?').get(GLOBAL_WALLET, userId) as { points: number }).points;
+  }
+  walletPut(userId: string, points: number) {
+    this.db.prepare(`INSERT INTO wallets (guild_id, user_id, points) VALUES (?, ?, ?)
+      ON CONFLICT(guild_id, user_id) DO UPDATE SET points = excluded.points`).run(GLOBAL_WALLET, userId, points);
+  }
+  /** Everyone's balance to `points`. Returns how many wallets. */
+  walletsResetAll(points: number): number {
+    return Number(this.db.prepare('UPDATE wallets SET points = ?').run(points).changes);
+  }
+  /** Give everyone with a wallet `delta` (negative takes, never below 0). */
+  walletsAddAll(delta: number): number {
+    return Number(this.db.prepare('UPDATE wallets SET points = MAX(0, points + ?)').run(delta).changes);
+  }
+  /** Delete every bet, prop and round (history, fans, open posts) and every wallet. */
+  wipeBets(): { rounds: number; bets: number; wallets: number } {
+    const n = (t: string) => (this.db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n;
+    const out = { rounds: n('bet_rounds'), bets: n('bets') + n('bet_props'), wallets: n('wallets') };
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.exec('DELETE FROM bet_props; DELETE FROM bets; DELETE FROM bet_rounds; DELETE FROM wallets;');
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+    return out;
+  }
+  walletCount(): { n: number; total: number } {
+    const r = this.db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(points), 0) AS total FROM wallets').get() as { n: number; total: number };
+    return { n: Number(r.n), total: Number(r.total) };
+  }
+
   /** Richest anywhere (shared balances). */
   walletTopGlobal(limit: number) {
     return this.db.prepare('SELECT user_id, points FROM wallets WHERE guild_id = ? ORDER BY points DESC, user_id LIMIT ?').all(GLOBAL_WALLET, limit) as { user_id: string; points: number }[];
