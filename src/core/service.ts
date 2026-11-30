@@ -123,6 +123,8 @@ export const MMR_GAMES = 10;
 export const MMR_MAX_GAMES = 20;
 /** league-v4 calls one $mmr may make (platform limit, shared with polling). */
 export const MMR_MAX_LOOKUPS = 60;
+/** Rank lookups one /recent may make for its team averages (the rest come from the rank cache). */
+export const RECENT_RANK_LOOKUPS = 10;
 
 export class Service {
   constructor(
@@ -1205,7 +1207,7 @@ export class Service {
       const gameEnd = match.info.gameEndTimestamp ?? match.info.gameStartTimestamp + match.info.gameDuration * 1000;
       r.note = !qt ? 'norank' : !pm && gameEnd >= player.created_at && !remake ? 'pending' : 'unrecorded';
     }
-    const reply = await this.gameReply(r);
+    const reply = await this.gameReply(r, new Set(), { rankLookups: RECENT_RANK_LOOKUPS });
     if (r.note === 'pending') reply.watch = { matchId: id, puuid: player.puuid };
     return reply;
   }
@@ -1243,13 +1245,13 @@ export class Service {
    * Game embed with the rendered scoreboard image. Falls back to the text
    * scoreboard if rendering fails (missing native module, bad data…).
    */
-  async gameReply(r: GameResult, alsoTracked: Set<string> = new Set()): Promise<Reply> {
-    const reply = await this.gameReplyBody(r, alsoTracked);
+  async gameReply(r: GameResult, alsoTracked: Set<string> = new Set(), opts: { rankLookups?: number } = {}): Promise<Reply> {
+    const reply = await this.gameReplyBody(r, alsoTracked, opts.rankLookups ?? 0);
     reply.components = [linkButtonRow(matchLinks(r.player.platform, r.player.game_name, r.player.tag_line, r.match.metadata.matchId))];
     return reply;
   }
 
-  private async gameReplyBody(r: GameResult, alsoTracked: Set<string>): Promise<Reply> {
+  private async gameReplyBody(r: GameResult, alsoTracked: Set<string>, rankLookups: number): Promise<Reply> {
     const sd = this.assets ? await this.assets.staticData(r.match.info.gameVersion).catch(() => null) : null;
     const self = r.match.info.participants.find((p) => p.puuid === r.player.puuid)!;
     const display = championName(sd, self.championId, self.championName);
@@ -1257,7 +1259,13 @@ export class Service {
 
     if (this.assets) {
       try {
-        const png = await renderScoreboard(r.match, this.assets, { focus: r.player.puuid, alsoTracked });
+        // team averages: current ranks in the game's queue. /recent may look a few up (rank limit,
+        // not match history); game log posts only use ranks Zeke already has (bets, /live, $mmr…)
+        const q = r.match.info.queueId;
+        const qt = q === FLEX ? 'RANKED_FLEX_SR' : isFivesQueue(q) ? 'RANKED_PREMADE_5x5' : 'RANKED_SOLO_5x5';
+        const { ranks } = r.remake ? { ranks: undefined } : await this.ranksFor(r.player.platform, r.match.info.participants.map((p) => p.puuid).filter(Boolean), qt, rankLookups)
+          .catch(() => ({ ranks: undefined }));
+        const png = await renderScoreboard(r.match, this.assets, { focus: r.player.puuid, alsoTracked, ranks });
         const embed = buildGameEmbed(r, alsoTracked, { compact: true, championDisplay: display, badge });
         embed.image = { url: 'attachment://scoreboard.png' };
         if (sd) embed.thumbnail = { url: this.assets.championUrl(sd, self.championId, self.championName) };
