@@ -155,6 +155,10 @@ export class Service {
   assetSource() {
     return this.assets;
   }
+  /** For owner console tools ($admin points). */
+  repoForAdmin() {
+    return this.repo;
+  }
 
   /** Bets on live games (posted with the same poster as game logs). */
   private betsImpl: Bets | null = null;
