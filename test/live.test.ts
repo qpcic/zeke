@@ -61,7 +61,7 @@ test('live links match the sites\' URL formats', async () => {
     'https://u.gg/lol/profile/eun1/ferks%20kitten-retro/live-game',
     'https://op.gg/lol/summoners/eune/ferks%20kitten-retro/ingame',
     'https://dpm.lol/ferks%20kitten-retro/live',
-    'https://www.deeplol.gg/summoner/eune/ferks%20kitten-retro/ingame',
+    'https://www.deeplol.gg/summoner/eun/ferks%20kitten-retro/ingame',
   ]);
 });
 
@@ -71,7 +71,7 @@ test('profile links match the sites\' URL formats', async () => {
     'https://u.gg/lol/profile/eun1/ferks%20kitten-retro/overview',
     'https://op.gg/lol/summoners/eune/ferks%20kitten-retro',
     'https://dpm.lol/ferks%20kitten-retro',
-    'https://www.deeplol.gg/summoner/eune/ferks%20kitten-retro',
+    'https://www.deeplol.gg/summoner/eun/ferks%20kitten-retro',
   ]);
 });
 
@@ -81,7 +81,7 @@ test('match links: DPM.LOL opens the game, U.GG / OP.GG the profile', async () =
     'https://u.gg/lol/profile/eun1/ferks%20kitten-retro/overview',
     'https://op.gg/lol/summoners/eune/ferks%20kitten-retro',
     'https://dpm.lol/ferks%20kitten-retro?match=4028021941',
-    'https://www.deeplol.gg/summoner/eune/ferks%20kitten-retro',
+    'https://www.deeplol.gg/summoner/eun/ferks%20kitten-retro',
   ]);
 });
 

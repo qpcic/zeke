@@ -25,8 +25,10 @@ export function profileLinks(platform: Platform, gameName: string, tagLine: stri
   ];
 }
 
-/** deeplol.gg/summoner/euw/Name-TAG */
-const deeplol = (platform: Platform, slug: string) => `https://www.deeplol.gg/summoner/${PLATFORM_LABEL[platform].toLowerCase()}/${slug}`;
+/** deeplol.gg/summoner/euw/Name-TAG: the region label, except EUNE is "eun". */
+const DEEPLOL_REGION: Partial<Record<Platform, string>> = { EUN1: 'eun' };
+const deeplol = (platform: Platform, slug: string) =>
+  `https://www.deeplol.gg/summoner/${DEEPLOL_REGION[platform] ?? PLATFORM_LABEL[platform].toLowerCase()}/${slug}`;
 
 /**
  * Links for one finished game. DPM.LOL opens the match itself (numeric game id from
