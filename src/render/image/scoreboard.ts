@@ -5,6 +5,9 @@ import type { MatchDto, ParticipantDto, TeamDto } from '../../riot/types.ts';
 import { QUEUE_LABEL } from '../../riot/types.ts';
 import { fmtDuration, fmtK } from '../format.ts';
 import { C, createCanvas, decode, ensureFonts, fit, font, icon, pill, rounded, type Image, type SKRSContext2D } from './canvas.ts';
+import { formatRank, type Rank } from '../../core/rank.ts';
+import { teamAverage, type LivePlayer } from './live.ts';
+import { TIER_COLOR } from './lpGraph.ts';
 
 /**
  * 10-player scoreboard PNG.
@@ -28,6 +31,8 @@ export interface ScoreboardOptions {
   focus: string;
   /** Other tracked/linked players to mark. */
   alsoTracked?: Set<string>;
+  /** Current ranks (queue of the game) for the team averages; missing = not shown. */
+  ranks?: Map<string, Rank | null>;
 }
 
 interface Icons {
@@ -123,7 +128,8 @@ export async function renderScoreboard(m: MatchDto, assets: AssetSource, opts: S
     if (teamId === 200) y += GAP;
     const team = m.info.participants.filter((p) => p.teamId === teamId);
     const tdto = m.info.teams.find((t) => t.teamId === teamId);
-    drawTeamHeader(ctx, y, teamId, tdto, team, remake);
+    const avg = opts.ranks ? teamAverage(team.map((p) => ({ rank: opts.ranks!.get(p.puuid) ?? null }) as LivePlayer)) : null;
+    drawTeamHeader(ctx, y, teamId, tdto, team, remake, avg);
     y += TEAM_H;
     for (const p of team) {
       drawRow(ctx, y, p, {
@@ -136,7 +142,7 @@ export async function renderScoreboard(m: MatchDto, assets: AssetSource, opts: S
   return canvas.encode('png');
 }
 
-function drawTeamHeader(ctx: SKRSContext2D, y: number, teamId: 100 | 200, t: TeamDto | undefined, team: ParticipantDto[], remake: boolean) {
+function drawTeamHeader(ctx: SKRSContext2D, y: number, teamId: 100 | 200, t: TeamDto | undefined, team: ParticipantDto[], remake: boolean, avg: ReturnType<typeof teamAverage> = null) {
   ctx.fillStyle = teamId === 100 ? C.blue : C.red;
   rounded(ctx, PAD, y, W - 2 * PAD, TEAM_H, 8);
   ctx.fill();
@@ -156,7 +162,27 @@ function drawTeamHeader(ctx: SKRSContext2D, y: number, teamId: 100 | 200, t: Tea
   ctx.fillStyle = C.sub;
   ctx.font = font(400, 14);
   const gold = team.reduce((n, p) => n + p.goldEarned, 0);
-  ctx.fillText(`${fmtK(gold)} gold`, x, y + 26);
+  const goldText = `${fmtK(gold)} gold`;
+  ctx.fillText(goldText, x, y + 26);
+  x += ctx.measureText(goldText).width + 16;
+  // team average rank, like /live (current ranks; unranked left out)
+  if (avg) {
+    ctx.fillStyle = C.sub;
+    ctx.fillText('avg', x, y + 26);
+    x += ctx.measureText('avg ').width;
+    ctx.fillStyle = TIER_COLOR[avg.rank.tier] ?? C.text;
+    ctx.font = font(700, 14);
+    const txt = formatRank(avg.rank);
+    ctx.fillText(txt, x, y + 26);
+    x += ctx.measureText(txt).width + 8;
+    if (avg.ranked < 5) {
+      ctx.fillStyle = C.faint;
+      ctx.font = font(400, 12);
+      ctx.fillText(`${avg.ranked}/5 ranked`, x, y + 26);
+    }
+    ctx.fillStyle = C.sub;
+    ctx.font = font(400, 14);
+  }
   ctx.textAlign = 'right';
   ctx.fillText(objectivesText(t), W - PAD - 12, y + 26);
   ctx.textAlign = 'left';
