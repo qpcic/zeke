@@ -64,6 +64,25 @@ export const BET_PREFIX = 'bet:';
 /** Games already running longer than this when first seen get no round. */
 export const LATE_MS = 8 * 60_000;
 
+/**
+ * Parlays (one game only): 2–PARLAY_MAX picks from one bet post (Win / Lose and props), all must hit.
+ * Stored as a prop row with market PARLAY and the picks in `side` ("main:win,kills:over").
+ * Picks on one game tend to go together (a win and lots of kills), so the multiplied odds get
+ * PARLAY_CUT taken off per extra pick, and are capped at PARLAY_MAX_ODDS.
+ */
+export const PARLAY = 'parlay';
+export const PARLAY_MAX = 5;
+const PARLAY_CUT = 0.9;
+export const PARLAY_MAX_ODDS = 50;
+export interface Leg { market: string; side: string }
+export const parseLegs = (s: string): Leg[] => s.split(',').filter(Boolean).map((x) => { const [market = '', side = ''] = x.split(':'); return { market, side }; });
+export const legsKey = (legs: Leg[]) => legs.map((l) => `${l.market}:${l.side}`).join(',');
+export function parlayOdds(each: number[]): number {
+  if (each.length <= 1) return each[0] ?? 1;
+  const raw = each.reduce((a, b) => a * b, 1) * PARLAY_CUT ** (each.length - 1);
+  return Math.min(PARLAY_MAX_ODDS, Math.max(1.05, Math.round(raw * 20) / 20));
+}
+
 export class BetError extends Error {}
 
 /** The draft image is attached once, when the round is posted; later edits keep it. */
@@ -184,10 +203,75 @@ export class Bets {
     // props: settled from the game's stats; no stats (or a remake) = refund
     const markets = JSON.parse(r.markets) as Market[];
     const props = this.repo.propsFor(r.id).map((p) => {
+      if (p.market === PARLAY) return { user_id: p.user_id, market: p.market, payout: decided ? this.parlayPayout(r, p, result, outcome) : p.amount };
       const won = decided && outcome ? propWon(markets.find((m) => m.key === p.market), p.side, outcome) : null;
       return { user_id: p.user_id, market: p.market, payout: won === null ? p.amount : won ? Math.round(p.amount * p.odds) : 0 };
     });
     this.repo.settleBetRound(r, payouts, decided ? 'settled' : 'void', result, props, outcome ? JSON.stringify(outcome) : null);
+  }
+
+  /** What a parlay pays: 0 if any pick missed; picks that can't be checked drop out (fewer picks, lower odds). */
+  private parlayPayout(r: BetRoundRow, p: PropRow, result: BetRoundRow['result'], outcome: Outcome | null): number {
+    const marks = this.legMarks(r, parseLegs(p.side), result, outcome);
+    if (marks.some((m) => m.won === false)) return 0;
+    const live = marks.filter((m) => m.won === true);
+    if (!live.length) return p.amount;
+    if (live.length === marks.length) return Math.round(p.amount * p.odds);
+    return Math.round(p.amount * parlayOdds(live.map((m) => m.odds)));
+  }
+
+  /** Each pick of a parlay: its label, odds and whether it hit (null: unknown yet or can't tell). */
+  legMarks(r: BetRoundRow, legs: Leg[], result: BetRoundRow['result'], outcome: Outcome | null) {
+    const markets = JSON.parse(r.markets) as Market[];
+    const decided = result === 'win' || result === 'loss';
+    return legs.map((l) => {
+      if (l.market === 'main') {
+        return { label: l.side === 'win' ? 'Win' : 'Lose', odds: l.side === 'win' ? r.win_odds : r.loss_odds, won: decided ? l.side === result : null };
+      }
+      const m = markets.find((x) => x.key === l.market);
+      return {
+        label: m ? shortProp(m, l.side) : l.market,
+        odds: m?.odds[l.side] ?? 1,
+        won: decided && outcome ? propWon(m, l.side, outcome) : null,
+      };
+    });
+  }
+
+  /** The picks ticked in the parlay menu, checked: label line and combined odds (for the amount box). */
+  parlayInfo(roundId: number, values: string[]): { legs: Leg[]; labels: string[]; odds: number } {
+    const r = this.repo.getBetRound(roundId);
+    if (!r) throw new BetError('That bet is gone.');
+    const legs = parseLegs(values.join(','));
+    if (legs.length < 2) throw new BetError('A parlay needs at least 2 picks.');
+    if (legs.length > PARLAY_MAX) throw new BetError(`A parlay can have at most ${PARLAY_MAX} picks.`);
+    const markets = JSON.parse(r.markets) as Market[];
+    const seen = new Set<string>();
+    for (const l of legs) {
+      const ok = l.market === 'main' ? l.side === 'win' || l.side === 'loss' : !!markets.find((m) => m.key === l.market && l.side in m.odds);
+      if (!ok) throw new BetError("One of those picks isn't available on this game.");
+      if (seen.has(l.market)) {
+        throw new BetError(l.market === 'main' ? "Win and Lose can't both happen: pick one." : 'You picked both sides of the same prop: pick one.');
+      }
+      seen.add(l.market);
+    }
+    const marks = this.legMarks(r, legs, null, null);
+    return { legs, labels: marks.map((m) => m.label), odds: parlayOdds(marks.map((m) => m.odds)) };
+  }
+
+  /** Place a parlay: one per person per game, on top of any normal bets. */
+  placeParlay(roundId: number, userId: string, legsInput: string, amountInput: string): { reply: Reply; note: string } {
+    const { r, points, note } = this.gate(roundId, userId);
+    const info = this.parlayInfo(r.id, legsInput.split(','));
+    if (this.repo.propsFor(r.id).some((p) => p.user_id === userId && p.market === PARLAY)) throw new BetError('You already have a parlay on this game.');
+    const amount = parseAmount(amountInput, points);
+    if (amount === null) throw new BetError(`Bet a whole number from 1 to ${points} (or "all").`);
+    if (!this.repo.placeProp(r.guild_id, { round_id: r.id, user_id: userId, market: PARLAY, side: legsKey(info.legs), odds: info.odds, amount, placed_at: this.now() })) {
+      throw new BetError('You already have a parlay on this game.');
+    }
+    return {
+      reply: this.roundReply(this.repo.getBetRound(r.id)!),
+      note: `Parlay **${amount}** on **${info.labels.join(' + ')}** at ${fmtOdds(info.odds)} (pays ${Math.round(amount * info.odds)}). Every pick has to hit. ${points - amount} points left.${note}`,
+    };
   }
 
   private async edit(r: BetRoundRow): Promise<void> {
@@ -409,8 +493,15 @@ export class Bets {
     ].filter(Boolean).join('\n');
 
     // props: only the ones somebody took, short labels
+    const singles = props.filter((p) => p.market !== PARLAY);
+    const parlays = props.filter((p) => p.market === PARLAY);
+    const tick = (w: boolean | null) => (w === true ? '✅' : w === false ? '❌' : '');
+    const parlayLines = parlays.map((p) => {
+      const marks = this.legMarks(r, parseLegs(p.side), settled ? r.result : null, outcome);
+      return `<@${p.user_id}> ${p.amount} @ **${fmtOdds(p.odds)}**${paid(p)}: ${marks.map((m) => `${m.label}${tick(m.won)}`).join(' + ')}`;
+    });
     const propLines = markets.flatMap((m) => Object.keys(m.odds).flatMap((sd) => {
-      const xs = props.filter((p) => p.market === m.key && p.side === sd);
+      const xs = singles.filter((p) => p.market === m.key && p.side === sd);
       if (!xs.length) return [];
       const res = settled && outcome ? ` (${propResult(m, outcome)})` : '';
       return [`**${shortProp(m, sd)}** ${fmtOdds(m.odds[sd]!)}${res}: ${xs.map((p: PropRow) => `<@${p.user_id}> ${p.amount}${paid(p)}`).join(', ')}`];
@@ -420,7 +511,8 @@ export class Bets {
         { name: `🟩 Win ${fmtOdds(r.win_odds)} · ${sum(side('win'))} pts`, value: list(side('win')), inline: true },
         { name: `🟥 Lose ${fmtOdds(r.loss_odds)} · ${sum(side('loss'))} pts`, value: list(side('loss')), inline: true },
       ] : []),
-      ...(propLines.length ? [{ name: `🎯 Props · ${sum(props)} pts`, value: propLines.join('\n').slice(0, 1020), inline: false }] : []),
+      ...(propLines.length ? [{ name: `🎯 Props · ${sum(singles)} pts`, value: propLines.join('\n').slice(0, 1020), inline: false }] : []),
+      ...(parlayLines.length ? [{ name: `🧾 Parlays · ${sum(parlays)} pts`, value: parlayLines.join('\n').slice(0, 1020), inline: false }] : []),
     ];
     return {
       embed: {
@@ -453,6 +545,22 @@ export class Bets {
                   value: `${m.key}:${sd}`,
                   description: `${propLabel(m, sd, focus)}`.slice(0, 100),
                 }))),
+              }],
+            }] : []),
+            ...(markets.length ? [{
+              type: 1,
+              components: [{
+                type: 3, custom_id: `${BET_PREFIX}parlay:${r.id}`, placeholder: `🧾 Parlay: tick 2–${PARLAY_MAX} picks, all must hit…`,
+                min_values: 2, max_values: Math.min(PARLAY_MAX, 2 + markets.reduce((n, m) => n + Object.keys(m.odds).length, 0)),
+                options: [
+                  { label: `Win · ${fmtOdds(r.win_odds)}`, value: 'main:win', description: `${focus}'s team wins` },
+                  { label: `Lose · ${fmtOdds(r.loss_odds)}`, value: 'main:loss', description: `${focus}'s team loses` },
+                  ...markets.flatMap((m) => Object.keys(m.odds).map((sd) => ({
+                    label: `${shortProp(m, sd)} · ${fmtOdds(m.odds[sd]!)}`.slice(0, 100),
+                    value: `${m.key}:${sd}`,
+                    description: `${propLabel(m, sd, focus)}`.slice(0, 100),
+                  }))),
+                ],
               }],
             }] : []),
           ]
@@ -506,6 +614,14 @@ export class Bets {
             inline: false,
           },
           {
+            name: '🧾 Parlays',
+            value: [
+              `Tick 2–${PARLAY_MAX} picks from one game in the parlay menu (Win / Lose and props). **Every pick has to hit**; one miss and it's lost.`,
+              `The odds multiply, minus ${Math.round((1 - PARLAY_CUT) * 100)}% per extra pick (picks on one game tend to go together), up to ${PARLAY_MAX_ODDS}×. One parlay per game.`,
+            ].join('\n'),
+            inline: false,
+          },
+          {
             name: '⏱️ Rules',
             value: [
               `Betting closes **${BET_WINDOW_MS / 60_000} minutes** after the post. Games spotted more than ${LATE_MS / 60_000} minutes in get no post.`,
@@ -554,6 +670,15 @@ export class Bets {
       const ws = JSON.parse(x.players) as Who[];
       const name = ws[0]?.name ?? 'someone';
       if (x.market === 'main') return `${x.side === 'win' ? 'Win' : 'Lose'} on ${name}`;
+      if (x.market === PARLAY) {
+        const ms = JSON.parse(x.markets) as Market[];
+        const legs = parseLegs(x.side).map((l) => {
+          if (l.market === 'main') return l.side === 'win' ? 'Win' : 'Lose';
+          const m = ms.find((k) => k.key === l.market);
+          return m ? shortProp(m, l.side) : l.market;
+        });
+        return `Parlay on ${name}: ${legs.join(' + ')}`;
+      }
       const m = (JSON.parse(x.markets) as Market[]).find((k) => k.key === x.market);
       return m ? propLabel(m, x.side, name) : x.market;
     };
