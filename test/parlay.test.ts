@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parlayOdds, PARLAY_MAX_ODDS } from '../src/core/bets.ts';
+import { parlayOdds } from '../src/core/bets.ts';
 import { fakePoster, setup } from './helpers.ts';
 
 const MIN = 60_000;
@@ -35,10 +35,11 @@ async function liveRound() {
   return { ...t, star, game, round, id };
 }
 
-test('parlay odds: multiplied, 10% off per extra pick, capped', () => {
+test('parlay odds: multiplied, 10% off per extra pick, no cap', () => {
   assert.equal(parlayOdds([2, 2]), 3.6);
   assert.equal(parlayOdds([1.9, 1.9, 1.9]), 5.55);
-  assert.equal(parlayOdds([2, 150]), PARLAY_MAX_ODDS);
+  assert.equal(parlayOdds([2, 150]), 270);
+  assert.equal(parlayOdds([2, 1.9, 150]), 461.7);
 });
 
 test('parlays: one game, menu, checks, all picks must hit, ticks on the post, history', async () => {
