@@ -124,6 +124,12 @@ export function parsePrefix(
   };
   let words = rest.filter(Boolean);
 
+  // "$casino stats" (also "$casino jackpot", "$casino top")
+  if (name === 'casino') {
+    if (/^(stats?|jackpots?|jp|top|leaderboard|lb)$/i.test(words[0] ?? '')) req.casinoView = 'stats';
+    return req;
+  }
+
   // "$pay @user 500": the first mention typed in the message (not a reply's author), then the amount
   if (name === 'pay') {
     req.targetUserId = /<@!?(\d+)>/.exec(content)?.[1];

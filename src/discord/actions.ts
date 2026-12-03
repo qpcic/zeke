@@ -21,6 +21,8 @@ export interface CommandRequest {
   targetUserId?: string;
   /** /pay: the target is a bot */
   targetIsBot?: boolean;
+  /** /casino view: the lobby (default) or everyone's stats */
+  casinoView?: 'stats';
   /** /pay amount: "500", "1k", "half", "all" */
   amount?: string;
   guildId: string | null;
@@ -330,6 +332,7 @@ export async function runCommand(service: Service, req: CommandRequest): Promise
     }
 
     case 'casino':
+      if (req.casinoView === 'stats') return service.casino.statsReply(p);
       needGuild();
       return service.casino.lobby(req.callerId, p);
     case 'pay':

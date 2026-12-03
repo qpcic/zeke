@@ -1,12 +1,16 @@
 import type { AssetSource } from '../../assets/ddragon.ts';
-import type { SlotSymbol } from '../../core/casino.ts';
+import { LINES, REELS, ROWS, SYM, type SpinResult, type SymKey } from '../../core/slots.ts';
 import { C, createCanvas, decode, ensureFonts, fit, font, rounded, type Image } from './canvas.ts';
 
-/** $casino slots: three reels of League item icons; the reels that paid are framed in gold. */
+/**
+ * $casino slots: the 5×3 grid of item icons. Winning lines are drawn across the grid, the items
+ * that paid get a gold frame, Mejai's (free spins) a purple one; the rest are dimmed when
+ * something won.
+ */
 
-const REEL = 150, GAP = 18, PAD = 22, TOP = 18;
-const W = PAD * 2 + REEL * 3 + GAP * 2;
-const H = TOP + REEL + 46 + PAD - 6;
+const CELL = 108, GAP = 10, PAD = 18, BANNER = 44;
+const W = PAD * 2 + REELS * CELL + (REELS - 1) * GAP;
+const LINE_COLORS = ['#f5c542', '#4c8dff', '#ff5c6c', '#3fb950', '#b28dff', '#ff9f43', '#4dd0e1', '#f06292', '#aed581', '#90a4ae'];
 
 const icons = new Map<number, Promise<Image | null>>();
 function itemIcon(id: number, assets: AssetSource | null): Promise<Image | null> {
@@ -20,54 +24,87 @@ function itemIcon(id: number, assets: AssetSource | null): Promise<Image | null>
   return icons.get(id)!;
 }
 
-export async function renderSlots(reels: SlotSymbol[], hit: number[], mood: 'jackpot' | 'win' | 'push' | 'lose', assets: AssetSource | null): Promise<Buffer> {
+export async function renderSlots(spin: SpinResult, banner: { text: string; mood: 'jackpot' | 'free' | 'win' | 'lose' } | null, assets: AssetSource | null): Promise<Buffer> {
   ensureFonts();
-  const imgs = await Promise.all(reels.map((s) => itemIcon(s.id, assets)));
+  const keys = [...new Set(spin.grid.flat())] as SymKey[];
+  const imgs = new Map<SymKey, Image | null>(await Promise.all(keys.map(async (k) => [k, await itemIcon(SYM[k].id, assets)] as const)));
+  const top = banner ? BANNER : 0;
+  const H = PAD * 2 + top + ROWS * CELL + (ROWS - 1) * GAP;
   const canvas = createCanvas(W, H);
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = C.bg;
   ctx.fillRect(0, 0, W, H);
-  if (mood === 'jackpot' || mood === 'win') {
-    const g = ctx.createRadialGradient(W / 2, H / 2, 10, W / 2, H / 2, W / 1.4);
-    g.addColorStop(0, mood === 'jackpot' ? '#f5c54255' : '#3fb95033');
-    g.addColorStop(1, '#00000000');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
+
+  const won = new Set(spin.wins.flatMap((w) => w.cells.map(([r, row]) => `${r}:${row}`)));
+  const scatter = spin.scatters >= 3 ? new Set(spin.scatterCells.map(([r, row]) => `${r}:${row}`)) : new Set<string>();
+  const anything = won.size > 0 || scatter.size > 0;
+  const at = (reel: number, row: number) => ({ x: PAD + reel * (CELL + GAP), y: PAD + top + row * (CELL + GAP) });
+
+  if (banner) {
+    const color = banner.mood === 'jackpot' ? C.gold : banner.mood === 'free' ? C.purple : banner.mood === 'win' ? C.win : C.sub;
+    if (banner.mood === 'jackpot' || banner.mood === 'free') {
+      const g = ctx.createLinearGradient(0, 0, W, 0);
+      g.addColorStop(0, '#00000000'); g.addColorStop(0.5, `${color}44`); g.addColorStop(1, '#00000000');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, PAD + BANNER - 6);
+    }
+    ctx.fillStyle = color;
+    ctx.font = font(700, 24);
+    ctx.textAlign = 'center';
+    ctx.fillText(fit(ctx, banner.text, W - 2 * PAD), W / 2, PAD + 26);
+    ctx.textAlign = 'left';
   }
-  reels.forEach((s, i) => {
-    const x = PAD + i * (REEL + GAP), y = TOP;
-    const won = hit.includes(i);
-    rounded(ctx, x, y, REEL, REEL, 14);
-    ctx.fillStyle = C.panel;
-    ctx.fill();
-    ctx.lineWidth = won ? 5 : 2;
-    ctx.strokeStyle = won ? (mood === 'push' ? C.sub : C.gold) : '#2c2e35';
-    ctx.stroke();
-    const img = imgs[i];
-    const size = REEL - 34;
-    if (img) {
-      ctx.save();
-      rounded(ctx, x + 17, y + 17, size, size, 10);
-      ctx.clip();
-      ctx.drawImage(img, x + 17, y + 17, size, size);
-      ctx.restore();
-      if (!won && hit.length) {
-        ctx.fillStyle = 'rgba(22,23,26,0.45)'; // dim the reel that didn't match
-        rounded(ctx, x + 17, y + 17, size, size, 10);
+
+  for (let reel = 0; reel < REELS; reel++) {
+    for (let row = 0; row < ROWS; row++) {
+      const { x, y } = at(reel, row);
+      const k = spin.grid[reel]![row]!;
+      const id = `${reel}:${row}`;
+      rounded(ctx, x, y, CELL, CELL, 12);
+      ctx.fillStyle = C.panel;
+      ctx.fill();
+      const img = imgs.get(k);
+      const inset = 12, size = CELL - inset * 2;
+      if (img) {
+        ctx.save();
+        rounded(ctx, x + inset, y + inset, size, size, 8);
+        ctx.clip();
+        ctx.drawImage(img, x + inset, y + inset, size, size);
+        ctx.restore();
+      } else {
+        ctx.fillStyle = C.text;
+        ctx.font = font(700, 15);
+        ctx.textAlign = 'center';
+        ctx.fillText(fit(ctx, SYM[k].short, CELL - 10), x + CELL / 2, y + CELL / 2 + 5);
+        ctx.textAlign = 'left';
+      }
+      const hit = won.has(id), sc = scatter.has(id);
+      if (anything && !hit && !sc) {
+        ctx.fillStyle = 'rgba(22,23,26,0.55)';
+        rounded(ctx, x, y, CELL, CELL, 12);
         ctx.fill();
       }
-    } else {
-      ctx.fillStyle = C.text;
-      ctx.font = font(700, 22);
-      ctx.textAlign = 'center';
-      ctx.fillText(fit(ctx, s.short, REEL - 20), x + REEL / 2, y + REEL / 2 + 8);
-      ctx.textAlign = 'left';
+      rounded(ctx, x, y, CELL, CELL, 12);
+      ctx.lineWidth = hit || sc ? 4 : 2;
+      ctx.strokeStyle = sc ? C.purple : hit ? C.gold : '#2c2e35';
+      ctx.stroke();
     }
-    ctx.fillStyle = won ? C.text : C.sub;
-    ctx.font = font(600, 17);
-    ctx.textAlign = 'center';
-    ctx.fillText(fit(ctx, s.short, REEL + GAP - 4), x + REEL / 2, y + REEL + 30);
-    ctx.textAlign = 'left';
-  });
+  }
+
+  // winning paylines on top
+  for (const w of spin.wins) {
+    const rows = LINES[w.line]!;
+    ctx.strokeStyle = LINE_COLORS[w.line % LINE_COLORS.length]!;
+    ctx.lineWidth = 4;
+    ctx.globalAlpha = 0.85;
+    ctx.beginPath();
+    rows.slice(0, w.count).forEach((row, reel) => {
+      const { x, y } = at(reel, row);
+      if (reel === 0) ctx.moveTo(x + CELL / 2, y + CELL / 2);
+      else ctx.lineTo(x + CELL / 2, y + CELL / 2);
+    });
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
   return canvas.toBuffer('image/png');
 }

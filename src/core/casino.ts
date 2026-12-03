@@ -1,6 +1,7 @@
 import type { AssetSource } from '../assets/ddragon.ts';
 import type { CasinoRow, Repo } from '../db/repo.ts';
 import { renderSlots } from '../render/image/slots.ts';
+import { FREE_MULT, FREE_SPINS, JACKPOT_EVERY, JACKPOT_SCATTERS, lineName, MIN_BET, play, POT_SEED, POT_SHARE, RECIPE_PAY, SYM, SYMBOLS } from './slots.ts';
 import { parseAmount, START_POINTS } from './bets.ts';
 import type { LogPoster, Reply } from './service.ts';
 
@@ -17,33 +18,6 @@ export const CASINO_PREFIX = 'cas:';
 export const BJ_IDLE_MS = 10 * 60_000;
 
 export class CasinoError extends Error {}
-
-// ---------------------------------------------------------------- slots
-
-export interface SlotSymbol { id: number; name: string; short: string; weight: number; three: number; two: number }
-/**
- * Reels: League items, common to rare. Three of a kind pays `three`×, a pair (any two) `two`×.
- * With these weights the machine pays back 95.5% over time (test/casino.test.ts works it out).
- */
-export const SLOTS: SlotSymbol[] = [
-  { id: 2003, name: 'Health Potion', short: 'Potion', weight: 30, three: 4, two: 1 },
-  { id: 1055, name: "Doran's Blade", short: "Doran's", weight: 22, three: 6, two: 1 },
-  { id: 1036, name: 'Long Sword', short: 'Long Sword', weight: 18, three: 10, two: 1.5 },
-  { id: 1038, name: 'B. F. Sword', short: 'B. F. Sword', weight: 12, three: 20, two: 2 },
-  { id: 3157, name: "Zhonya's Hourglass", short: "Zhonya's", weight: 8, three: 40, two: 3 },
-  { id: 3031, name: 'Infinity Edge', short: 'Infinity Edge', weight: 6, three: 75, two: 4 },
-  { id: 3089, name: "Rabadon's Deathcap", short: "Rabadon's", weight: 4, three: 250, two: 10 },
-];
-const SLOT_TOTAL = SLOTS.reduce((s, x) => s + x.weight, 0);
-
-/** Multiplier for a spin (reel indexes into SLOTS) and which reels made it. */
-export function slotPayout(reels: number[]): { mult: number; hit: number[]; symbol: SlotSymbol | null } {
-  const [a, b, c] = reels as [number, number, number];
-  if (a === b && b === c) return { mult: SLOTS[a]!.three, hit: [0, 1, 2], symbol: SLOTS[a]! };
-  const pair = a === b ? [0, 1] : a === c ? [0, 2] : b === c ? [1, 2] : null;
-  if (pair) { const s = SLOTS[reels[pair[0]!]!]!; return { mult: s.two, hit: pair, symbol: s }; }
-  return { mult: 0, hit: [], symbol: null };
-}
 
 // ---------------------------------------------------------------- blackjack
 
@@ -114,9 +88,14 @@ export class Casino {
             inline: false,
           },
           {
-            name: '🎰 Slots',
+            name: `🎰 Slots · jackpot pot ${fmt(this.pot())}`,
             value: [
-              ...[...SLOTS].reverse().map((s) => `**${s.short}** ×3 → **${s.three}×** · ×2 → ${s.two}×`),
+              `5 reels, 10 lines; your bet is split over the lines (min ${MIN_BET}). 3, 4 or 5 of an item from the left pay:`,
+              SYMBOLS.filter((x) => x.pays).reverse().map((x) => `**${x.short}** ${x.pays!.map((n) => n / 10).join(' / ')}×`).join(' · '),
+              `🛡️ **${SYM.W.short}** is wild (reels 2–4)`,
+              `🔨 **${SYM.BF.short} → ${SYM.PX.short} → ${SYM.CL.short}** on reels 1–3 of a line builds an **Infinity Edge**: ${RECIPE_PAY / 10}×`,
+              `🎁 **${SYM.SC.short}** ×3 / ×4 / ×5 anywhere: ${FREE_SPINS[3]} / ${FREE_SPINS[4]} / ${FREE_SPINS[5]} free spins, wins ×${FREE_MULT}`,
+              `💰 **${JACKPOT_SCATTERS}+ ${SYM.SC.short}** on one spin wins the **jackpot pot** (every spin anywhere adds ${POT_SHARE * 100}%)`,
             ].join('\n'),
             inline: false,
           },
@@ -130,47 +109,135 @@ export class Casino {
           { type: 2, style: 1, label: '🃏 Blackjack', custom_id: `${CASINO_PREFIX}bj` },
           { type: 2, style: 3, label: '🎰 Slots', custom_id: `${CASINO_PREFIX}sl` },
           { type: 2, style: 2, label: '💰 Balance', custom_id: `${CASINO_PREFIX}bal` },
+          { type: 2, style: 2, label: '📊 Stats', custom_id: `${CASINO_PREFIX}stats` },
         ],
       }],
     };
   }
 
-  // ---------------------------------------------------------------- slots
+  /** $casino stats: everyone's numbers, jackpots and how the current pot is coming along. */
+  statsReply(prefix = '$'): Reply {
+    const g = this.repo.casinoGlobal();
+    const fmt = (n: number) => n.toLocaleString('en-US');
+    const signed = (n: number) => `${n >= 0 ? '+' : '−'}${fmt(Math.abs(n))}`;
+    const when = (ms: number) => `<t:${Math.floor(ms / 1000)}:R>`;
+    const kind = (k: string) => (k === 'slots' ? '🎰' : '🃏');
+    const slots = g.games.find((x) => x.kind === 'slots');
+    const bj = g.games.find((x) => x.kind === 'blackjack');
+    const all = g.games.reduce((a, x) => ({ games: a.games + x.games, wagered: a.wagered + x.wagered, paid: a.paid + x.paid }), { games: 0, wagered: 0, paid: 0 });
+    const house = all.wagered - all.paid;
+    const line = (x: { games: number; wagered: number; paid: number } | undefined, label: string, extra: string) =>
+      x ? `${label}: **${fmt(x.games)}** games · ${fmt(x.wagered)} bet · ${x.wagered ? Math.round((x.paid / x.wagered) * 100) : 0}% paid back${extra}` : `${label}: no games yet`;
 
-  private reel(): number {
-    let x = this.rng() * SLOT_TOTAL;
-    for (let i = 0; i < SLOTS.length; i++) {
-      x -= SLOTS[i]!.weight;
-      if (x < 0) return i;
-    }
-    return SLOTS.length - 1;
+    // pot progress: spins since the last jackpot against the typical wait (it can come any spin)
+    const share = Math.min(1, g.spinsSince / JACKPOT_EVERY);
+    const bar = `${'█'.repeat(Math.round(share * 12))}${'░'.repeat(12 - Math.round(share * 12))}`;
+    const last = g.jackpots[0];
+    const jackpotLines = [
+      `Pot: **${fmt(this.pot())}** points · ${fmt(g.spinsSince)} spin${g.spinsSince === 1 ? '' : 's'} since the last jackpot`,
+      `\`${bar}\` ${Math.round((g.spinsSince / JACKPOT_EVERY) * 100)}% of the usual wait (~${fmt(JACKPOT_EVERY)} spins; any spin can hit)`,
+      g.jackpots.length
+        ? `**${g.jackpots.length}** jackpot${g.jackpots.length === 1 ? '' : 's'} hit · ${fmt(g.jackpots.reduce((s, j) => s + j.amount, 0))} points paid · biggest ${fmt(Math.max(...g.jackpots.map((j) => j.amount)))}`
+        : 'No jackpot hit yet.',
+      ...g.jackpots.slice(0, 3).map((j) => `💰 <@${j.user_id}> won **${fmt(j.amount)}** ${when(j.at)}`),
+    ];
+    const medal = ['🥇', '🥈', '🥉', '4.', '5.'];
+    return {
+      embed: {
+        title: '📊 Zeke Casino · all servers',
+        color: 0xf5c542,
+        description: all.games
+          ? [
+              `**${fmt(all.games)}** games by **${g.players}** player${g.players === 1 ? '' : 's'} · **${fmt(all.wagered)}** points bet`,
+              `The house is ${house >= 0 ? 'up' : 'down'} **${fmt(Math.abs(house))}** (${all.wagered ? Math.round((all.paid / all.wagered) * 100) : 0}% paid back)`,
+              line(slots, '🎰 Slots', g.freeSpins ? ` · ${fmt(g.freeSpins)} free spin rounds` : ''),
+              line(bj, '🃏 Blackjack', g.blackjacks ? ` · ${fmt(g.blackjacks)} blackjacks` : ''),
+            ].join('\n')
+          : `Nobody has played yet. Open the casino with \`${prefix}casino\`.`,
+        fields: [
+          { name: '💰 Jackpot', value: jackpotLines.join('\n').slice(0, 1024), inline: false },
+          ...(g.biggest.length ? [{
+            name: '💥 Biggest wins',
+            value: g.biggest.map((b, i) => `${medal[i]} <@${b.user_id}> ${kind(b.kind)} **+${fmt(b.payout - b.bet)}** on ${fmt(b.bet)} ${when(b.at)}`).join('\n'),
+            inline: false,
+          }] : []),
+          ...(g.winners.some((w) => w.net > 0) ? [{
+            name: '📈 Up the most',
+            value: g.winners.filter((w) => w.net > 0).map((w, i) => `${medal[i]} <@${w.user_id}> **${signed(w.net)}** · ${fmt(w.games)} games`).join('\n'),
+            inline: true,
+          }] : []),
+          ...(g.losers.some((w) => w.net < 0) ? [{
+            name: '📉 Down the most',
+            value: g.losers.filter((w) => w.net < 0).map((w, i) => `${i + 1}. <@${w.user_id}> **${signed(w.net)}** · ${fmt(w.games)} games`).join('\n'),
+            inline: true,
+          }] : []),
+        ],
+        footer: { text: `Points aren't real · ${prefix}casino` },
+      },
+      files: [],
+    };
   }
 
-  /** One spin: takes the bet, pays out, renders the reels. */
+  // ---------------------------------------------------------------- slots
+
+  /** The shared jackpot pot (all servers). */
+  pot(): number {
+    const v = Number(this.repo.getKv('slots_pot'));
+    return Math.floor(Number.isFinite(v) && v > 0 ? v : POT_SEED);
+  }
+
+  /** One paid spin (plus any free spins): takes the bet, feeds the pot, pays out, renders the grid. */
   async spin(guildId: string | null, channelId: string | null, userId: string, amountInput: string): Promise<Reply> {
     const bet = this.stake(userId, amountInput);
-    const reels = [this.reel(), this.reel(), this.reel()];
-    const { mult, hit, symbol } = slotPayout(reels);
-    const payout = Math.floor(bet * mult);
-    const id = this.repo.casinoStart({ kind: 'slots', guild_id: guildId, channel_id: channelId, user_id: userId, bet, state: JSON.stringify(reels), payout }, START_POINTS, this.now());
+    if (bet < MIN_BET) throw new CasinoError(`Slots need at least ${MIN_BET} points (the bet is split over 10 lines).`);
+    const r = play(this.rng);
+    // the pot grows by a share of every spin; a jackpot takes it and it starts again from the seed
+    const stored = Number(this.repo.getKv('slots_pot'));
+    const potBefore = (Number.isFinite(stored) && stored > 0 ? stored : POT_SEED) + bet * POT_SHARE;
+    const jackpot = r.jackpot ? Math.floor(potBefore) : 0;
+    const payout = Math.floor((r.pay * bet) / 10) + jackpot;
+    const id = this.repo.casinoStart({
+      kind: 'slots', guild_id: guildId, channel_id: channelId, user_id: userId, bet, payout,
+      state: JSON.stringify({ grid: r.base.grid, base: r.base.pay, free: r.free.spins, freePay: r.free.pay, jackpot }),
+    }, START_POINTS, this.now());
     if (id === null) throw new CasinoError("You don't have that many points.");
-    const png = await renderSlots(reels.map((r) => SLOTS[r]!), hit, mult >= 10 ? 'jackpot' : mult > 1 ? 'win' : mult === 1 ? 'push' : 'lose', this.assets).catch((e) => {
+    this.repo.setKv('slots_pot', String(r.jackpot ? POT_SEED : potBefore));
+
+    const fmt = (n: number) => n.toLocaleString('en-US');
+    const pts = (lineBets: number) => Math.floor((lineBets * bet) / 10);
+    const net = payout - bet;
+    const freeLine = r.free.spins
+      ? `🎁 **${r.base.scatters} ${SYM.SC.short}!** ${r.free.spins} free spins at ${FREE_MULT}×: **+${fmt(pts(r.free.pay))}**${r.free.bestPay ? ` (best spin +${fmt(pts(r.free.bestPay))})` : ''}`
+      : '';
+    const lines = [...r.base.wins].sort((a, b) => b.pay - a.pay).slice(0, 4).map((w) => `${w.key === 'recipe' ? '🔨' : '•'} ${lineName(w)} → +${fmt(pts(w.pay))}`);
+    const more = r.base.wins.length > 4 ? ` · ${r.base.wins.length - 4} more line${r.base.wins.length - 4 === 1 ? '' : 's'}` : '';
+    const headline =
+      jackpot ? `💰 **JACKPOT! ${fmt(jackpot)} points!**`
+      : r.free.spins ? '🎁 **FREE SPINS!**'
+      : net >= bet * 9 ? `💥 **BIG WIN: +${fmt(net)}**`
+      : payout > bet ? `✅ **+${fmt(net)}**`
+      : payout > 0 ? `↩️ ${fmt(payout)} back (−${fmt(bet - payout)})`
+      : `❌ No win: −${fmt(bet)}`;
+    const banner =
+      jackpot ? { text: `JACKPOT · ${fmt(jackpot)}`, mood: 'jackpot' as const }
+      : r.free.spins ? { text: `${r.free.spins} FREE SPINS`, mood: 'free' as const }
+      : net >= bet * 9 ? { text: `BIG WIN · ${Math.round(payout / bet)}×`, mood: 'win' as const }
+      : null;
+    const png = await renderSlots(r.base, banner, this.assets).catch((e) => {
       this.log(`casino: slots image failed: ${(e as Error).message}`);
       return null;
     });
-    const net = payout - bet;
-    const fmt = (n: number) => n.toLocaleString('en-US');
-    const line = reels.map((r) => SLOTS[r]!.short).join(' · ');
-    const result =
-      mult >= 10 ? `💥 **JACKPOT!** ${symbol!.short} ${hit.length === 3 ? '×3' : '×2'} pays **${mult}×**: **+${fmt(net)}**`
-      : mult > 1 ? `✅ ${symbol!.short} ${hit.length === 3 ? '×3' : '×2'} pays ${mult}×: **+${fmt(net)}**`
-      : mult === 1 ? `↩️ ${symbol!.short} ×2: your ${fmt(bet)} back`
-      : `❌ No match: −${fmt(bet)}`;
     return {
       embed: {
         title: '🎰 Slots',
-        color: mult > 1 ? 0x3fb950 : mult === 1 ? 0x8b949e : 0xf85149,
-        description: `<@${userId}> bet **${fmt(bet)}**\n${png ? '' : `${line}\n`}${result}\n-# ${fmt(this.balance(userId))} points left`,
+        color: jackpot ? 0xf5c542 : r.free.spins ? 0xb28dff : payout > bet ? 0x3fb950 : payout > 0 ? 0x8b949e : 0xf85149,
+        description: [
+          `<@${userId}> bet **${fmt(bet)}**: ${headline}`,
+          lines.length ? `${lines.join('\n')}${more}` : '',
+          freeLine,
+          jackpot ? `${r.free.spins ? 'Total' : 'With the lines'}: **+${fmt(net)}**` : r.free.spins ? `Total: **${net >= 0 ? '+' : ''}${fmt(net)}**` : '',
+          `-# ${fmt(this.balance(userId))} points left · jackpot pot ${fmt(this.pot())}`,
+        ].filter(Boolean).join('\n'),
         ...(png ? { image: { url: 'attachment://slots.png' } } : {}),
       },
       files: png ? [{ name: 'slots.png', data: png }] : [],

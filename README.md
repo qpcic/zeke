@@ -109,7 +109,7 @@ Every command works as a slash command and as a message with the `$` prefix. Wit
 | `/betinfo` | How bets work: odds, prop bets, rules, points and the bet commands · `$bet` |
 | `/points [@user]` | Bet points, record and the richest in the server · `$points`, `$pts`, `$bal` |
 | `/pay @user <amount>` | Send someone your bet points (`500`, `1k`, `half`, `all`; needs a linked account, locked for 24h after a bailout) · `$pay`, `$send`, `$tip` |
-| `/casino` | Blackjack (hit, stand, double; 3:2 blackjack) and slots with League item reels, for your bet points. Played in the channel; only you can press your buttons · `$casino`, `$bj`, `$slots` |
+| `/casino` | Blackjack (hit, stand, double; 3:2 blackjack) and slots with League item reels, for your bet points. Played in the channel; only you can press your buttons. `view: stats` (or `$casino stats`) shows everyone's numbers, the biggest wins, every jackpot and the current pot · `$casino`, `$bj`, `$slots` |
 | `/bethistory [@user]` | Your last bets with results, hit rate, net points, best and worst bet, and who you back or bet against most · `$bethistory`, `$bh`, `$mybets` |
 | `/server` | Tracked accounts, timezone, and the recap and game log channels |
 

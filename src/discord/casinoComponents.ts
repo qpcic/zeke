@@ -52,6 +52,10 @@ export async function onCasinoComponent(service: Service, i: ButtonInteraction |
       await i.showModal(casinoModal(kind, casino.balance(i.user.id)));
       return;
     }
+    if (kind === 'stats') {
+      await i.reply({ ...payload(casino.statsReply()), flags: MessageFlags.Ephemeral });
+      return;
+    }
     if (kind === 'bal') {
       await i.reply({ ...payload(service.bets.pointsReply(i.guildId ?? '', i.user.id)), flags: MessageFlags.Ephemeral });
       return;
