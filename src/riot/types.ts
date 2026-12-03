@@ -64,8 +64,8 @@ export interface TeamDto {
   win: boolean;
   objectives?: {
     baron?: { kills: number };
-    dragon?: { kills: number };
-    tower?: { kills: number };
+    dragon?: { kills: number; first?: boolean };
+    tower?: { kills: number; first?: boolean };
     champion?: { kills: number };
     riftHerald?: { kills: number };
     horde?: { kills: number }; // void grubs
