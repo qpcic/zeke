@@ -1,5 +1,5 @@
 import { MessageFlags, type ButtonInteraction, type ModalSubmitInteraction, type StringSelectMenuInteraction } from 'discord.js';
-import { BET_PREFIX, BetError, fmtOdds } from '../core/bets.ts';
+import { BET_PREFIX, BetError, decodeLegs, encodeLegs, fmtOdds } from '../core/bets.ts';
 import type { Service } from '../core/service.ts';
 import type { CommandLogger } from './commandLog.ts';
 import { editPayload, payload } from './handlers.ts';
@@ -8,7 +8,7 @@ import { editPayload, payload } from './handlers.ts';
  * Bet buttons on a round post: Win / Lose open a modal for the amount, My points answers privately.
  * Custom ids: bet:w:<round> / bet:l:<round> / bet:p:<round>, modal bet:m:<w|l>:<round>.
  * Props: menu bet:prop:<round> (value <market>:<side>), modal bet:pm:<round>:<market>:<side>.
- * Parlays: multi-select bet:parlay:<round>, modal bet:qm:<round>:<legs>.
+ * Parlays: multi-select bet:parlay:<round>, modal bet:qm:<round>:<menu positions joined by '.'>.
  */
 export function propModal(roundId: number, market: string, side: string, label: string, odds: number, balance: number) {
   return {
@@ -27,7 +27,7 @@ export function propModal(roundId: number, market: string, side: string, label: 
 }
 export function parlayModal(roundId: number, legs: string, labels: string[], odds: number, balance: number) {
   return {
-    title: `Parlay · ${labels.length} picks · pays ${fmtOdds(odds)}`.slice(0, 45),
+    title: `Parlay · ${labels.length} picks · ${fmtOdds(odds)}`.slice(0, 45),
     custom_id: `${BET_PREFIX}qm:${roundId}:${legs}`,
     components: [{
       type: 1,
@@ -70,7 +70,7 @@ export async function onBetComponent(service: Service, i: ButtonInteraction | Mo
       // bet:parlay:<round>, values <market>:<side> (2–5) → checked, then the amount box
       const id = Number(parts[1]);
       const info = service.bets.parlayInfo(id, i.values);
-      await i.showModal(parlayModal(id, i.values.join(','), info.labels, info.odds, service.bets.balance(guildId, i.user.id)));
+      await i.showModal(parlayModal(id, encodeLegs(service.bets.roundMarkets(id), i.values), info.labels, info.odds, service.bets.balance(guildId, i.user.id)));
       return;
     }
     if (i.isStringSelectMenu()) {
@@ -93,9 +93,9 @@ export async function onBetComponent(service: Service, i: ButtonInteraction | Mo
       return;
     }
     if (parts[0] === 'qm') {
-      // modal: bet:qm:<round>:<market>:<side>,<market>:<side>,…
+      // modal: bet:qm:<round>:<menu positions, "0.3.7">
       const id = parts[1];
-      const legs = parts.slice(2).join(':');
+      const legs = decodeLegs(service.bets.roundMarkets(Number(id)), parts[2] ?? '');
       const amount = i.fields.getTextInputValue('amount');
       const r = service.bets.placeParlay(Number(id), i.user.id, legs, amount);
       if (i.isFromMessage()) await i.update(editPayload(r.reply));

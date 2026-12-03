@@ -98,17 +98,28 @@ export const BET_PREFIX = 'bet:';
 export const LATE_MS = 8 * 60_000;
 
 /**
- * Parlays (one game only): 2–PARLAY_MAX picks from one bet post (Win / Lose and props), all must hit.
+ * Parlays (one game only): 2 or more picks from one bet post (Win / Lose and props), all must hit.
  * Stored as a prop row with market PARLAY and the picks in `side` ("main:win,kills:over").
  * Picks on one game tend to go together (a win and lots of kills), so the multiplied odds get
  * PARLAY_CUT taken off per extra pick. No cap: a long shot pays what it's worth.
  */
 export const PARLAY = 'parlay';
-export const PARLAY_MAX = 5;
 const PARLAY_CUT = 0.9;
 export interface Leg { market: string; side: string }
 export const parseLegs = (s: string): Leg[] => s.split(',').filter(Boolean).map((x) => { const [market = '', side = ''] = x.split(':'); return { market, side }; });
 export const legsKey = (legs: Leg[]) => legs.map((l) => `${l.market}:${l.side}`).join(',');
+/** Every pick a round's parlay menu offers, in menu order ("main:win", "kills:over", …). */
+export const parlayValues = (markets: Market[]) => ['main:win', 'main:loss', ...markets.flatMap((m) => Object.keys(m.odds).map((sd) => `${m.key}:${sd}`))];
+/** Picks ↔ menu positions, so a big parlay fits in Discord's 100-character modal id ("0.3.7"). */
+export function encodeLegs(markets: Market[], values: string[]): string {
+  const all = parlayValues(markets);
+  return values.map((v) => all.indexOf(v)).filter((i) => i >= 0).join('.');
+}
+export function decodeLegs(markets: Market[], code: string): string {
+  const all = parlayValues(markets);
+  return code.split('.').map((i) => all[Number(i)]).filter((v): v is string => !!v).join(',');
+}
+
 export function parlayOdds(each: number[]): number {
   if (each.length <= 1) return each[0] ?? 1;
   const raw = each.reduce((a, b) => a * b, 1) * PARLAY_CUT ** (each.length - 1);
@@ -272,13 +283,19 @@ export class Bets {
     });
   }
 
+  /** The prop markets offered on a round (for encoding parlay picks). */
+  roundMarkets(roundId: number): Market[] {
+    const r = this.repo.getBetRound(roundId);
+    if (!r) throw new BetError('That bet is gone.');
+    return JSON.parse(r.markets) as Market[];
+  }
+
   /** The picks ticked in the parlay menu, checked: label line and combined odds (for the amount box). */
   parlayInfo(roundId: number, values: string[]): { legs: Leg[]; labels: string[]; odds: number } {
     const r = this.repo.getBetRound(roundId);
     if (!r) throw new BetError('That bet is gone.');
     const legs = parseLegs(values.join(','));
     if (legs.length < 2) throw new BetError('A parlay needs at least 2 picks.');
-    if (legs.length > PARLAY_MAX) throw new BetError(`A parlay can have at most ${PARLAY_MAX} picks.`);
     const markets = JSON.parse(r.markets) as Market[];
     const seen = new Set<string>();
     for (const l of legs) {
@@ -637,8 +654,8 @@ export class Bets {
             ...(markets.length ? [{
               type: 1,
               components: [{
-                type: 3, custom_id: `${BET_PREFIX}parlay:${r.id}`, placeholder: `🧾 Parlay: tick 2–${PARLAY_MAX} picks, all must hit…`,
-                min_values: 2, max_values: Math.min(PARLAY_MAX, 2 + markets.reduce((n, m) => n + Object.keys(m.odds).length, 0)),
+                type: 3, custom_id: `${BET_PREFIX}parlay:${r.id}`, placeholder: '🧾 Parlay: tick 2 or more picks, all must hit…',
+                min_values: 2, max_values: Math.min(25, parlayValues(markets).length),
                 options: [
                   { label: `Win · ${fmtOdds(r.win_odds)}`, value: 'main:win', description: `${focus}'s team wins` },
                   { label: `Lose · ${fmtOdds(r.loss_odds)}`, value: 'main:loss', description: `${focus}'s team loses` },
@@ -647,7 +664,7 @@ export class Bets {
                     value: `${m.key}:${sd}`,
                     description: `${propLabel(m, sd, focus)}`.slice(0, 100),
                   }))),
-                ],
+                ].slice(0, 25),
               }],
             }] : []),
           ]
@@ -704,7 +721,7 @@ export class Bets {
           {
             name: '🧾 Parlays',
             value: [
-              `Tick 2–${PARLAY_MAX} picks from one game in the parlay menu (Win / Lose and props). **Every pick has to hit**; one miss and it's lost.`,
+              `Tick 2 or more picks from one game in the parlay menu (Win / Lose and props). **Every pick has to hit**; one miss and it's lost.`,
               `The odds multiply, minus ${Math.round((1 - PARLAY_CUT) * 100)}% per extra pick (picks on one game tend to go together), with no cap. One parlay per game.`,
             ].join('\n'),
             inline: false,
