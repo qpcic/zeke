@@ -279,6 +279,27 @@ export class Repo {
   casinoStale(beforeMs: number) {
     return this.db.prepare("SELECT * FROM casino_games WHERE status = 'playing' AND updated_at < ?").all(beforeMs) as unknown as CasinoRow[];
   }
+  /** Everyone's casino numbers, for $casino stats. */
+  casinoGlobal() {
+    const n = (v: unknown) => Number(v ?? 0);
+    const games = (this.db.prepare(`SELECT kind, COUNT(*) AS games, SUM(bet) AS wagered, SUM(payout) AS paid, COUNT(DISTINCT user_id) AS players
+      FROM casino_games WHERE status = 'done' GROUP BY kind`).all() as { kind: string; games: number; wagered: number; paid: number; players: number }[])
+      .map((r) => ({ kind: r.kind, games: n(r.games), wagered: n(r.wagered), paid: n(r.paid), players: n(r.players) }));
+    const players = n((this.db.prepare("SELECT COUNT(DISTINCT user_id) AS c FROM casino_games WHERE status = 'done'").get() as { c: number }).c);
+    const jackpots = (this.db.prepare(`SELECT id, user_id, CAST(json_extract(state, '$.jackpot') AS INTEGER) AS amount, created_at
+      FROM casino_games WHERE kind = 'slots' AND json_extract(state, '$.jackpot') > 0 ORDER BY id DESC`).all() as { id: number; user_id: string; amount: number; created_at: number }[])
+      .map((r) => ({ id: n(r.id), user_id: r.user_id, amount: n(r.amount), at: n(r.created_at) }));
+    const spinsSince = n((this.db.prepare("SELECT COUNT(*) AS c FROM casino_games WHERE kind = 'slots' AND id > ?").get(jackpots[0]?.id ?? 0) as { c: number }).c);
+    const freeSpins = n((this.db.prepare("SELECT COUNT(*) AS c FROM casino_games WHERE kind = 'slots' AND json_extract(state, '$.free') > 0").get() as { c: number }).c);
+    const blackjacks = n((this.db.prepare("SELECT COUNT(*) AS c FROM casino_games WHERE kind = 'blackjack' AND json_extract(state, '$.result') = 'blackjack'").get() as { c: number }).c);
+    const biggest = (this.db.prepare(`SELECT user_id, kind, bet, payout, created_at FROM casino_games
+      WHERE status = 'done' AND payout > bet ORDER BY payout - bet DESC, id LIMIT 5`).all() as { user_id: string; kind: string; bet: number; payout: number; created_at: number }[])
+      .map((r) => ({ user_id: r.user_id, kind: r.kind, bet: n(r.bet), payout: n(r.payout), at: n(r.created_at) }));
+    const byNet = (dir: 'DESC' | 'ASC') => (this.db.prepare(`SELECT user_id, SUM(payout - bet) AS net, COUNT(*) AS games FROM casino_games
+      WHERE status = 'done' GROUP BY user_id ORDER BY net ${dir}, user_id LIMIT 5`).all() as { user_id: string; net: number; games: number }[])
+      .map((r) => ({ user_id: r.user_id, net: n(r.net), games: n(r.games) }));
+    return { games, players, jackpots, spinsSince, freeSpins, blackjacks, biggest, winners: byNet('DESC'), losers: byNet('ASC') };
+  }
   /** One user's casino record: games, net, biggest win. */
   casinoStats(userId: string) {
     const r = this.db.prepare(`SELECT COUNT(*) AS games, COALESCE(SUM(payout - bet), 0) AS net, COALESCE(MAX(payout - bet), 0) AS best

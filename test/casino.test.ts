@@ -1,6 +1,27 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BJ_IDLE_MS, handValue, SLOTS, slotPayout } from '../src/core/casino.ts';
+import { BJ_IDLE_MS, handValue } from '../src/core/casino.ts';
+import { SYMBOLS } from '../src/core/slots.ts';
+
+/** rng values that draw exactly this grid (3 rows of 5 symbol keys), reel by reel. */
+function gridRng(...rows: string[]) {
+  const cells = rows.map((r) => r.split(' '));
+  const vals: number[] = [];
+  for (let reel = 0; reel < 5; reel++) {
+    const pool = SYMBOLS.filter((x) => x.key !== 'W' || (reel >= 1 && reel <= 3));
+    const total = pool.reduce((n, x) => n + x.weight, 0);
+    for (let row = 0; row < 3; row++) {
+      let acc = 0;
+      for (const x of pool) {
+        if (x.key === cells[row]![reel]) { vals.push((acc + x.weight / 2) / total); break; }
+        acc += x.weight;
+      }
+    }
+  }
+  let i = 0;
+  return () => vals[i++ % vals.length]!;
+}
+const LOSE = ['LS PX CL ZH IE', 'CL ZH IE LS PX', 'ZH IE LS PX CL'];
 import { runCommand } from '../src/discord/actions.ts';
 import { parsePrefix } from '../src/discord/prefix.ts';
 import { fakePoster, setup } from './helpers.ts';
@@ -14,18 +35,6 @@ function deck(...ranks: string[]) {
     return vals[i++]!;
   };
 }
-
-test('slots: paytable pays back ~95.5% and pairs/triples pay right', () => {
-  const total = SLOTS.reduce((s, x) => s + x.weight, 0);
-  let rtp = 0;
-  for (let a = 0; a < SLOTS.length; a++) for (let b = 0; b < SLOTS.length; b++) for (let c = 0; c < SLOTS.length; c++) {
-    rtp += (SLOTS[a]!.weight * SLOTS[b]!.weight * SLOTS[c]!.weight) / total ** 3 * slotPayout([a, b, c]).mult;
-  }
-  assert.ok(rtp > 0.95 && rtp < 0.96, `rtp ${rtp}`);
-  assert.equal(slotPayout([6, 6, 6]).mult, 250);
-  assert.deepEqual(slotPayout([3, 1, 3]), { mult: 2, hit: [0, 2], symbol: SLOTS[3] });
-  assert.equal(slotPayout([0, 1, 2]).mult, 0);
-});
 
 test('blackjack: hand values', () => {
   assert.deepEqual(handValue(['A0', 'K1']), { total: 21, soft: true });
@@ -44,8 +53,9 @@ test('$casino: lobby, blackjack (stand, double, natural, bust, idle), slots', as
   assert.equal(parsePrefix('$bj', '$', ctx)!.name, 'casino');
   const lobby = await runCommand(service, { ...ctx, style: '$', name: 'casino' });
   assert.match(lobby.embed.description!, /You have \*\*1,000\*\* points/);
-  assert.deepEqual((lobby.components![0] as any).components.map((b: any) => b.custom_id), ['cas:bj', 'cas:sl', 'cas:bal']);
-  assert.match(JSON.stringify(lobby.embed.fields), /Rabadon's\*\* ×3 → \*\*250×/);
+  assert.deepEqual((lobby.components![0] as any).components.map((b: any) => b.custom_id), ['cas:bj', 'cas:sl', 'cas:bal', 'cas:stats']);
+  assert.match(JSON.stringify(lobby.embed.fields), /Rabadon's\*\* 15 \/ 55 \/ 200×/);
+  assert.match(lobby.embed.fields![1]!.name, /jackpot pot 10,000/);
 
   // stand on 17, dealer 16 draws a 5: dealer 21 wins
   service.casinoRng = deck('T', '7', '9', '7', '5');
@@ -95,22 +105,67 @@ test('$casino: lobby, blackjack (stand, double, natural, bust, idle), slots', as
   // can't bet more than you have
   assert.throws(() => casino.bjStart('g1', 'c1', 'u1', '99999'), /from 1 to 1,300/);
 
-  // slots: three Rabadon's
-  service.casinoRng = () => 0.99;
+  // slots: everything Rabadon's (wild-free reels 1 and 5 too): 10 lines × 5 Rabadon's
+  service.casinoRng = () => 0.95;
+  assert.throws(() => casino.bjStart('g1', 'c1', 'u1', '0'), /whole number/);
+  await assert.rejects(casino.spin('g1', 'c1', 'u1', '5'), /at least 10/);
   const s = await casino.spin('g1', 'c1', 'u1', '10');
-  assert.match(s.embed.description!, /JACKPOT!\*\* Rabadon's ×3 pays \*\*250×\*\*: \*\*\+2,490\*\*/);
-  assert.equal(casino.balance('u1'), 1300 + 2490);
+  assert.match(s.embed.description!, /BIG WIN: \+19,990/, s.embed.description);
+  assert.equal(casino.balance('u1'), 1300 + 19_990);
   assert.equal(s.files[0]!.name, 'slots.png');
   assert.equal(s.embed.image!.url, 'attachment://slots.png');
   assert.equal((s.components![0] as any).components[0].custom_id, 'cas:sla:u1:10');
-  // no match
-  const seq = [0.1, 0.5, 0.95];
+  assert.equal(casino.pot(), 10_000, 'pot grew by 0.1 (shown rounded down)');
+  // everything Long Sword pays 10 lines × 40 too; a grid of Mejai's is the jackpot (and free spins)
   let k = 0;
-  service.casinoRng = () => seq[k++ % 3]!;
-  const miss = await casino.spin('g1', 'c1', 'u1', '100');
-  assert.match(miss.embed.description!, /No match: −100/);
-  assert.equal(casino.balance('u1'), 3690);
+  service.casinoRng = () => (k++ < 15 ? 0.999 : 0.01); // base spin all Mejai's, free spins all Long Sword
+  const jp = await casino.spin('g1', 'c1', 'u1', '100');
+  assert.match(jp.embed.description!, /JACKPOT! 10,0\d\d points!/);
+  assert.match(jp.embed.description!, /15 Mejai's!\*\* 20 free spins/);
+  assert.equal(casino.pot(), 10_000, 'pot starts again');
+  const after = casino.balance('u1');
+  assert.ok(after > 21_290 + 10_000, `${after}`);
 
   const lobby2 = casino.lobby('u1');
-  assert.match(lobby2.embed.description!, /Casino so far: 7 games · \*\*\+2,690\*\* net · best \+2,490/);
+  assert.match(lobby2.embed.description!, /Casino so far: 7 games/);
+});
+
+test('$casino stats: totals, house, biggest wins, jackpots and pot progress', async () => {
+  const { service } = setup();
+  const casino = service.casino;
+  const ctx = { callerId: 'u1', guildId: 'g1', canManageGuild: false };
+  assert.equal(parsePrefix('$casino stats', '$', ctx)!.casinoView, 'stats');
+  assert.equal(parsePrefix('$casino jackpot', '$', ctx)!.casinoView, 'stats');
+  assert.equal(parsePrefix('$casino', '$', ctx)!.casinoView, undefined);
+  let r = await runCommand(service, { ...ctx, style: '$', name: 'casino', casinoView: 'stats' });
+  assert.match(r.embed.description!, /Nobody has played yet/);
+  assert.match(r.embed.fields![0]!.value, /Pot: \*\*10,000\*\* points · 0 spins since/);
+  assert.match(r.embed.fields![0]!.value, /No jackpot hit yet/);
+
+  // u1: a losing spin, then a jackpot; u2: a blackjack; u3: a losing spin
+  service.casinoRng = gridRng(...LOSE);
+  await casino.spin('g1', 'c1', 'u1', '100');
+  let k = 0;
+  service.casinoRng = () => (k++ < 15 ? 0.999 : 0.01);
+  await casino.spin('g1', 'c1', 'u1', '100');
+  service.casinoRng = deck('A', 'K', '9', '7');
+  casino.bjStart('g1', 'c1', 'u2', '200');
+  service.casinoRng = gridRng(...LOSE);
+  await casino.spin('g1', 'c1', 'u3', '50');
+
+  r = casino.statsReply();
+  assert.match(r.embed.description!, /\*\*4\*\* games by \*\*3\*\* players · \*\*450\*\* points bet/);
+  assert.match(r.embed.description!, /The house is down/);
+  assert.match(r.embed.description!, /🎰 Slots: \*\*3\*\* games .* · 1 free spin rounds/);
+  assert.match(r.embed.description!, /🃏 Blackjack: \*\*1\*\* games .* · 1 blackjacks/);
+  const jp = r.embed.fields!.find((f) => f.name === '💰 Jackpot')!.value;
+  assert.match(jp, /\*\*1\*\* jackpot hit · 10,00\d points paid/);
+  assert.match(jp, /<@u1> won \*\*10,00\d\*\*/);
+  assert.match(jp, /1 spin since the last jackpot/);
+  assert.match(jp, /`░{12}` 0% of the usual wait/);
+  const big = r.embed.fields!.find((f) => f.name === '💥 Biggest wins')!.value;
+  assert.match(big.split('\n')[0]!, /🥇 <@u1> 🎰/);
+  assert.match(big, /<@u2> 🃏 \*\*\+300\*\* on 200/);
+  assert.match(r.embed.fields!.find((f) => f.name === '📈 Up the most')!.value, /🥇 <@u1>/);
+  assert.match(r.embed.fields!.find((f) => f.name === '📉 Down the most')!.value, /<@u3> \*\*−50\*\*/);
 });
