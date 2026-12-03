@@ -41,10 +41,41 @@ const RANK_FRESH_MS = 12 * 3_600_000;
 const QUEUE_TYPE: Record<number, string> = { 420: 'RANKED_SOLO_5x5', 440: 'RANKED_FLEX_SR' };
 
 /** 'fb' (first blood) isn't offered any more; old rounds that have it still settle. */
-export type MarketKey = 'kills' | 'deaths' | 'time' | 'fb' | 'triple' | 'quadra' | 'penta';
+export type MarketKey = 'kills' | 'deaths' | 'time' | 'cspm' | 'topdmg' | 'soul' | 'ft' | 'fb' | 'triple' | 'quadra' | 'penta';
 export interface Market { key: MarketKey; line?: number; odds: Record<string, number> }
 /** multi: biggest multikill in the game (0, 3, 4 or 5); older rounds don't have it */
-interface Outcome { kills: number; deaths: number; fb: boolean; minutes: number; multi?: number }
+interface Outcome {
+  kills: number; deaths: number; fb: boolean; minutes: number; multi?: number;
+  /** newer rounds: CS per minute, top damage on their team, their team got Dragon Soul / first tower (null: can't tell) */
+  cspm?: number; topDmg?: boolean; soul?: boolean | null; ft?: boolean | null;
+}
+
+/** Yes/no team and damage props: a typical rate, used until a player has enough history. */
+const YES_NO_PRIOR = { topdmg: 0.2, soul: 0.35, ft: 0.5 } as const;
+const YES_NO_PRIOR_GAMES = 10;
+
+type Match = { info: { gameDuration: number; participants: { puuid: string; teamId: number; totalDamageDealtToChampions: number; totalMinionsKilled: number; neutralMinionsKilled: number }[]; teams: { teamId: number; objectives?: { dragon?: { kills: number }; tower?: { first?: boolean } } }[] } };
+/** The player's team got Dragon Soul: 4+ dragons while the other team has fewer (both 4+: elders muddle it, can't tell). */
+export function gotSoul(m: Match, team: number): boolean | null {
+  const d = (t: number) => m.info.teams.find((x) => x.teamId === t)?.objectives?.dragon?.kills;
+  const mine = d(team), theirs = d(team === 100 ? 200 : 100);
+  if (mine === undefined || theirs === undefined) return null;
+  if (mine >= 4 && theirs >= 4) return null;
+  return mine >= 4;
+}
+export function gotFirstTower(m: Match, team: number): boolean | null {
+  const f = m.info.teams.find((x) => x.teamId === team)?.objectives?.tower?.first;
+  return f === undefined ? null : f;
+}
+export function topDamage(m: Match, puuid: string): boolean | null {
+  const me = m.info.participants.find((x) => x.puuid === puuid);
+  if (!me) return null;
+  return me.totalDamageDealtToChampions >= Math.max(...m.info.participants.filter((x) => x.teamId === me.teamId).map((x) => x.totalDamageDealtToChampions));
+}
+export const csPerMin = (m: Match, puuid: string): number | null => {
+  const me = m.info.participants.find((x) => x.puuid === puuid);
+  return me && m.info.gameDuration > 0 ? (me.totalMinionsKilled + me.neutralMinionsKilled) / (m.info.gameDuration / 60) : null;
+};
 
 /**
  * Multikill props ("gets a triple kill or better" etc.): the chance is the player's own rate over
@@ -181,6 +212,9 @@ export class Bets {
           ? {
               kills: me.kills, deaths: me.deaths, fb: !!me.firstBloodKill, minutes: match.info.gameDuration / 60,
               multi: me.pentaKills > 0 ? 5 : me.quadraKills > 0 ? 4 : me.tripleKills > 0 ? 3 : 0,
+              cspm: csPerMin(match, r.puuid) ?? undefined,
+              topDmg: topDamage(match, r.puuid) ?? undefined,
+              soul: gotSoul(match, me.teamId), ft: gotFirstTower(match, me.teamId),
             }
           : null;
         this.settle(r, row.remake ? 'remake' : row.win ? 'win' : 'loss', outcome);
@@ -399,10 +433,26 @@ export class Bets {
     const avg = (f: (x: (typeof mine)[number]) => number, fallback: number) => (mine.length >= 3 ? mine.reduce((s, x) => s + f(x), 0) / mine.length : fallback);
     const line = (v: number) => Math.max(0.5, Math.floor(v) + 0.5);
     const ou = { over: OVER_UNDER_ODDS, under: OVER_UNDER_ODDS };
+    // yes/no from how often it happened in their games (unknowns skipped), pulled towards a typical rate
+    const yesNo = (key: keyof typeof YES_NO_PRIOR, f: (m: (typeof games)[number], team: number) => boolean | null): Market => {
+      const seen = games.map((m) => {
+        const t = m.info.participants.find((x) => x.puuid === puuid)?.teamId;
+        return t === undefined ? null : f(m, t);
+      }).filter((x): x is boolean => x !== null);
+      const p = (seen.filter(Boolean).length + YES_NO_PRIOR[key] * YES_NO_PRIOR_GAMES) / (seen.length + YES_NO_PRIOR_GAMES);
+      const clamp = (o: number) => Math.min(8, Math.max(1.1, o));
+      return { key, odds: { yes: clamp(odds(p)), no: clamp(odds(1 - p)) } };
+    };
+    const cs = games.map((m) => csPerMin(m, puuid)).filter((x): x is number => x !== null);
     return [
       { key: 'kills', line: line(avg((x) => x.me.kills, 5)), odds: ou },
       { key: 'deaths', line: line(avg((x) => x.me.deaths, 5)), odds: ou },
       { key: 'time', line: GAME_TIME_LINE, odds: this.timeOdds(mine.map((x) => x.min)) },
+      // CS/min: the line is their average to one decimal (a tie is near impossible)
+      { key: 'cspm', line: Math.max(0.5, Math.round((cs.length >= 3 ? cs.reduce((s, v) => s + v, 0) / cs.length : 6) * 10) / 10), odds: ou },
+      yesNo('topdmg', (m) => topDamage(m, puuid)),
+      yesNo('soul', (m, t) => gotSoul(m, t)),
+      yesNo('ft', (m, t) => gotFirstTower(m, t)),
       ...MULTI.map((x) => {
         const hits = mine.filter((g) => (g.me.pentaKills > 0 ? 5 : g.me.quadraKills > 0 ? 4 : g.me.tripleKills > 0 ? 3 : 0) >= x.size).length;
         const p = (hits + x.prior * MULTI_PRIOR_GAMES) / (mine.length + MULTI_PRIOR_GAMES);
@@ -644,6 +694,8 @@ export class Bets {
             value: [
               '**Kills / deaths** over or under a line (the player\'s own average), 1.9×',
               `**Game time** over or under ${GAME_TIME_LINE} min: odds from how often their games go that long`,
+              '**CS per minute** over or under their average, 1.9×',
+              '**Top damage** on their team, **Dragon Soul** and **first tower** for their team: yes or no, odds from their recent games',
               '**Triple / quadra / penta kill** (or better): odds from how often the player gets one',
               'One bet per prop, and you can take several props plus Win / Lose on the same game.',
             ].join('\n'),
@@ -758,6 +810,11 @@ export function parseAmount(input: string, balance: number): number | null {
 export function propWon(m: Market | undefined, side: string, o: Outcome): boolean | null {
   if (!m) return null;
   if (m.key === 'fb') return side === 'yes' ? o.fb : !o.fb;
+  if (m.key === 'topdmg' || m.key === 'soul' || m.key === 'ft') {
+    const v = m.key === 'topdmg' ? o.topDmg : o[m.key];
+    return v === undefined || v === null ? null : side === 'yes' ? v : !v;
+  }
+  if (m.key === 'cspm') return o.cspm === undefined || m.line === undefined ? null : side === 'over' ? o.cspm > m.line : o.cspm < m.line;
   const size = MULTI.find((x) => x.key === m.key)?.size;
   if (size) return o.multi === undefined ? null : side === 'yes' ? o.multi >= size : o.multi < size;
   const v = m.key === 'kills' ? o.kills : m.key === 'deaths' ? o.deaths : o.minutes;
@@ -768,6 +825,10 @@ export function propWon(m: Market | undefined, side: string, o: Outcome): boolea
 /** "9 (over)", "yes", "31 min (over)" */
 export function propResult(m: Market, o: Outcome): string {
   if (m.key === 'fb') return o.fb ? 'got it' : 'no';
+  if (m.key === 'topdmg') return o.topDmg === undefined ? '?' : o.topDmg ? 'top damage' : 'not top';
+  if (m.key === 'soul') return o.soul === undefined || o.soul === null ? '?' : o.soul ? 'soul!' : 'no soul';
+  if (m.key === 'ft') return o.ft === undefined || o.ft === null ? '?' : o.ft ? 'got it' : 'no';
+  if (m.key === 'cspm') return o.cspm === undefined ? '?' : `${o.cspm.toFixed(1)} (${m.line !== undefined && o.cspm > m.line ? 'over' : 'under'})`;
   const size = MULTI.find((x) => x.key === m.key)?.size;
   if (size) return (o.multi ?? 0) >= size ? 'yes!' : 'no';
   const v = m.key === 'kills' ? o.kills : m.key === 'deaths' ? o.deaths : Math.round(o.minutes);
@@ -777,6 +838,10 @@ export function propResult(m: Market, o: Outcome): string {
 /** "Kills over 6.5", "Game under 30.5 min", "First blood: yes" */
 export function shortProp(m: Market, side: string): string {
   if (m.key === 'fb') return `First blood: ${side}`;
+  if (m.key === 'topdmg') return `Top damage: ${side}`;
+  if (m.key === 'soul') return `Dragon Soul: ${side}`;
+  if (m.key === 'ft') return `First tower: ${side}`;
+  if (m.key === 'cspm') return `CS/min ${side} ${m.line}`;
   if (m.key === 'triple' || m.key === 'quadra' || m.key === 'penta') return `${m.key.charAt(0).toUpperCase()}${m.key.slice(1)} kill`;
   if (m.key === 'time') return `Game ${side} ${m.line} min`;
   return `${m.key === 'kills' ? 'Kills' : 'Deaths'} ${side} ${m.line}`;
@@ -784,6 +849,10 @@ export function shortProp(m: Market, side: string): string {
 
 export function propLabel(m: Market, side: string, name: string): string {
   if (m.key === 'fb') return `${name} ${side === 'yes' ? 'gets' : "doesn't get"} first blood`;
+  if (m.key === 'topdmg') return `${name} ${side === 'yes' ? 'is' : "isn't"} top damage on their team`;
+  if (m.key === 'soul') return `${name}'s team ${side === 'yes' ? 'gets' : "doesn't get"} Dragon Soul`;
+  if (m.key === 'ft') return `${name}'s team ${side === 'yes' ? 'takes' : "doesn't take"} first tower`;
+  if (m.key === 'cspm') return `${name} ${side} ${m.line} CS per minute`;
   if (m.key === 'triple') return `${name} gets a triple kill (or better)`;
   if (m.key === 'quadra') return `${name} gets a quadra kill (or a penta)`;
   if (m.key === 'penta') return `${name} gets a PENTAKILL`;

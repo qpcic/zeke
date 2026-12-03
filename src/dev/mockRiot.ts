@@ -56,6 +56,9 @@ export interface PlayOpts {
   matchId?: string;
   /** extra stat overrides for tracked players */
   stats?: Partial<ParticipantDto>;
+  /** dragons per team, and which team took the first tower */
+  dragons?: Partial<Record<100 | 200, number>>;
+  firstTower?: 100 | 200;
 }
 
 /** Deterministic fake champion id per name (1..999). */
@@ -211,11 +214,13 @@ export class MockRiot {
         participants,
         teams: [100, 200].map((t) => {
           const won = !o.remake && t === o.winner;
+          const ft = o.firstTower ?? o.winner;
           const n = (a: number, b: number) => (o.remake ? 0 : a + Math.floor(this.rng() * (b - a + 1)));
           return {
             teamId: t as 100 | 200, win: won,
             objectives: {
-              tower: { kills: won ? n(7, 11) : n(1, 6) }, dragon: { kills: won ? n(2, 4) : n(0, 2) },
+              tower: { kills: won ? n(7, 11) : n(1, 6), first: !o.remake && t === ft },
+              dragon: { kills: o.dragons?.[t as 100 | 200] ?? (won ? n(2, 4) : n(0, 2)) },
               baron: { kills: won ? n(0, 2) : n(0, 1) }, riftHerald: { kills: n(0, 1) }, horde: { kills: n(0, 6) },
               atakhan: { kills: won ? n(0, 1) : 0 }, inhibitor: { kills: won ? n(1, 3) : n(0, 1) }, champion: { kills: 0 },
             },
