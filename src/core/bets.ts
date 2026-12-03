@@ -21,6 +21,8 @@ export const START_POINTS = 1000;
 export const BET_WINDOW_MS = 4 * 60_000;
 export const BAILOUT_BELOW = 10;
 export const BAILOUT_TO = 100;
+/** After a bailout you can't /pay for this long. */
+export const PAY_BAILOUT_LOCK_MS = 24 * 3_600_000;
 /** Old rounds (before odds) and even matchups. */
 export const PAYOUT = 2;
 /** Win chance is kept within this range, so odds stay between ~1.3x and ~4x. */
@@ -29,7 +31,6 @@ const P_MIN = 0.25, P_MAX = 0.75;
 const ODDS_SCALE = 800;
 /** Over/under lines sit at the player's average, so both sides pay the same. */
 const OVER_UNDER_ODDS = 1.9;
-const FB_ODDS = { yes: 6, no: 1.15 } as const;
 /** Game time over/under line (minutes), the same for every game. */
 export const GAME_TIME_LINE = 34.5;
 /** Share of ranked games that go past GAME_TIME_LINE, used until a player has enough history. */
@@ -39,6 +40,7 @@ const PROP_SAMPLE = 20;
 const RANK_FRESH_MS = 12 * 3_600_000;
 const QUEUE_TYPE: Record<number, string> = { 420: 'RANKED_SOLO_5x5', 440: 'RANKED_FLEX_SR' };
 
+/** 'fb' (first blood) isn't offered any more; old rounds that have it still settle. */
 export type MarketKey = 'kills' | 'deaths' | 'time' | 'fb' | 'triple' | 'quadra' | 'penta';
 export interface Market { key: MarketKey; line?: number; odds: Record<string, number> }
 /** multi: biggest multikill in the game (0, 3, 4 or 5); older rounds don't have it */
@@ -313,6 +315,7 @@ export class Bets {
     let points = this.repo.wallet(r.guild_id, userId, START_POINTS);
     let note = '';
     if (points < BAILOUT_BELOW) {
+      this.repo.setKv(`bailout:${userId}`, String(this.now())); // bailout points can't be sent on for a while (/pay)
       this.repo.setWallet(r.guild_id, userId, BAILOUT_TO);
       points = BAILOUT_TO;
       note = ` You were broke, so you got a ${BAILOUT_TO} point bailout.`;
@@ -401,13 +404,48 @@ export class Bets {
       { key: 'kills', line: line(avg((x) => x.me.kills, 5)), odds: ou },
       { key: 'deaths', line: line(avg((x) => x.me.deaths, 5)), odds: ou },
       { key: 'time', line: GAME_TIME_LINE, odds: this.timeOdds(mine.map((x) => x.min)) },
-      { key: 'fb', odds: { ...FB_ODDS } },
       ...MULTI.map((x) => {
         const hits = mine.filter((g) => (g.me.pentaKills > 0 ? 5 : g.me.quadraKills > 0 ? 4 : g.me.tripleKills > 0 ? 3 : 0) >= x.size).length;
         const p = (hits + x.prior * MULTI_PRIOR_GAMES) / (mine.length + MULTI_PRIOR_GAMES);
         return { key: x.key, odds: { yes: Math.min(x.maxOdds, Math.max(1.5, Math.round(1 / p))) } } as Market;
       }),
     ];
+  }
+
+  /**
+   * /pay: send some of your points to someone. Needs a linked account (like betting), and not
+   * within PAY_BAILOUT_LOCK_MS of a bailout, so free bailout points can't be farmed onto a main.
+   */
+  pay(guildId: string | null, from: string, to: string | undefined, amountInput: string | undefined, toIsBot = false, prefix = '/'): Reply {
+    const usage = `Usage: \`${prefix}pay @user <amount>\` (100, 1k, half or all)`;
+    if (!to) throw new BetError(usage);
+    if (to === from) throw new BetError("You can't pay yourself.");
+    if (toIsBot) throw new BetError("Bots don't need points.");
+    if (!this.repo.linkedPlayers(from).length) throw new BetError('Link your League account first (`/link`) to send points.');
+    const last = Number(this.repo.getKv(`bailout:${from}`) ?? 0);
+    if (this.now() - last < PAY_BAILOUT_LOCK_MS) {
+      throw new BetError(`You got a bailout <t:${Math.floor(last / 1000)}:R>, so you can't send points until <t:${Math.floor((last + PAY_BAILOUT_LOCK_MS) / 1000)}:R>.`);
+    }
+    const points = this.repo.wallet(guildId ?? '', from, START_POINTS);
+    if (!amountInput) throw new BetError(usage);
+    if (points < 1) throw new BetError("You don't have any points to send.");
+    const amount = parseAmount(amountInput, points);
+    if (amount === null) throw new BetError(`Send a whole number from 1 to ${points.toLocaleString('en-US')} (or "half" / "all").`);
+    if (!this.repo.transferPoints(guildId, from, to, amount, START_POINTS, this.now())) throw new BetError("You don't have that many points.");
+    const fmt = (n: number) => n.toLocaleString('en-US');
+    return {
+      embed: {
+        title: '💸 Points sent',
+        color: 0x3fb950,
+        description: `<@${from}> paid <@${to}> **${fmt(amount)}** points.`,
+        fields: [
+          { name: 'Sender', value: `<@${from}> · ${fmt(this.balance('', from))}`, inline: true },
+          { name: 'Receiver', value: `<@${to}> · ${fmt(this.balance('', to))}`, inline: true },
+        ],
+        footer: { text: "Points aren't real · /points" },
+      },
+      files: [],
+    };
   }
 
   balance(guildId: string, userId: string): number {
@@ -431,7 +469,7 @@ export class Bets {
         fields: [
           ...(top.length ? [{ name: 'Richest bettors in this server', value: top.map((t, i) => `${medal[i] ?? `\`${i + 1}.\``} <@${t.user_id}> · ${t.points.toLocaleString('en-US')}`).join('\n'), inline: false }] : []),
         ],
-        footer: { text: `Your points are the same in every server · odds depend on the matchup · everyone starts with ${START_POINTS} · /bethistory` },
+        footer: { text: `Your points are the same in every server · everyone starts with ${START_POINTS} · /pay to send some · /bethistory` },
       },
       files: [],
     };
@@ -481,7 +519,7 @@ export class Bets {
     const state =
       r.status === 'open' ? `${all.length ? '' : 'No bets yet · '}closes <t:${Math.floor(r.closes_at / 1000)}:R>`
       : r.status === 'locked' ? (all.length ? 'Bets closed · waiting for the result' : 'Nobody bet on this one')
-      : settled ? `${all.filter((b) => b.payout).length} of ${all.length} bet${all.length === 1 ? '' : 's'} paid out${outcome ? ` · ${outcome.kills}/${outcome.deaths} · ${Math.round(outcome.minutes)} min${outcome.fb ? ' · first blood' : ''}${outcome.multi ? ` · ${['', '', '', 'triple', 'quadra', 'PENTA'][outcome.multi]} kill` : ''}` : ''}`
+      : settled ? `${all.filter((b) => b.payout).length} of ${all.length} bet${all.length === 1 ? '' : 's'} paid out${outcome ? ` · ${outcome.kills}/${outcome.deaths} · ${Math.round(outcome.minutes)} min${outcome.multi ? ` · ${['', '', '', 'triple', 'quadra', 'PENTA'][outcome.multi]} kill` : ''}` : ''}`
       : 'Everyone got their points back';
     const fans = live ? this.fanLine(r) : '';
     const description = [
@@ -607,7 +645,6 @@ export class Bets {
             value: [
               '**Kills / deaths** over or under a line (the player\'s own average), 1.9×',
               `**Game time** over or under ${GAME_TIME_LINE} min: odds from how often their games go that long`,
-              `**First blood** yes ${fmtOdds(FB_ODDS.yes)} / no ${fmtOdds(FB_ODDS.no)}`,
               '**Triple / quadra / penta kill** (or better): odds from how often the player gets one',
               'One bet per prop, and you can take several props plus Win / Lose on the same game.',
             ].join('\n'),
@@ -643,6 +680,7 @@ export class Bets {
             value: [
               `${c('points')} your balance and the richest bettors here`,
               `${c('bethistory')} your last bets, hit rate and who you back most`,
+              `${c('pay @user 500')} send someone your points`,
               `${c('bets #channel')} / ${c('bets off')} turn bets on or off *(Manage Server)*`,
             ].join('\n'),
             inline: false,

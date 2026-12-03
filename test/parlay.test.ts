@@ -60,10 +60,10 @@ test('parlays: one game, menu, checks, all picks must hit, ticks on the post, hi
 
   const a = service.bets.placeParlay(id, 'f1', 'main:win,kills:over', '100'); // hits
   assert.match(a.note, /Parlay \*\*100\*\* on \*\*Win \+ Kills over 8\.5\*\* at [\d.]+× \(pays \d+\)/);
-  assert.throws(() => service.bets.placeParlay(id, 'f1', 'main:loss,fb:yes', '10'), /already have a parlay/);
+  assert.throws(() => service.bets.placeParlay(id, 'f1', 'main:loss,time:over', '10'), /already have a parlay/);
   service.bets.placeParlay(id, 'f2', 'main:win,deaths:over', '100'); // deaths miss
   service.bets.place(id, 'f2', 'win', '50'); // a normal bet still works next to it
-  service.bets.placeParlay(id, 'f3', 'main:win,kills:over,fb:yes', '100'); // fb misses
+  service.bets.placeParlay(id, 'f3', 'main:win,kills:over,time:over', '100'); // 25 min game: time misses
   assert.equal(service.bets.balance('g1', 'f1'), 900);
   const live = service.bets.roundReply(service.repoForAdmin().getBetRound(id)!);
   assert.match(live.embed.fields!.at(-1)!.name, /🧾 Parlays · 300 pts/);

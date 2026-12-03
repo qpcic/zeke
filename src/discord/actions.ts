@@ -2,6 +2,7 @@ import { formatRank } from '../core/rank.ts';
 import { linkedStatus, linkPanel, unlinkedStatus } from './linkPanel.ts';
 import { logPanel, recapPanel } from './recapPanel.ts';
 import { FIVES, FLEX, queueName, UserError, type Reply, type Service } from '../core/service.ts';
+import { BetError } from '../core/bets.ts';
 import type { PlayerRow } from '../db/repo.ts';
 import { COLORS, type Embed } from '../render/embed.ts';
 import { PLATFORM_LABEL } from '../riot/regions.ts';
@@ -11,13 +12,17 @@ import type { LeagueEntryDto } from '../riot/types.ts';
  * Transport-agnostic command logic. Slash commands and $prefix messages both
  * parse into a CommandRequest and render the returned Reply.
  */
-export type CommandName = 'zeke' | 'ladder' | 'champ' | 'peak' | 'duo' | 'rivals' | 'roles' | 'bets' | 'points' | 'bethistory' | 'betinfo' | 'mmr' | 'link' | 'unlink' | 'mode' | 'profile' | 'recent' | 'live' | 'recap' | 'log' | 'server' | 'graph' | 'daily' | 'weekly' | 'leaderboard' | 'track' | 'scout' | 'help';
+export type CommandName = 'zeke' | 'ladder' | 'champ' | 'peak' | 'duo' | 'rivals' | 'roles' | 'bets' | 'points' | 'pay' | 'bethistory' | 'betinfo' | 'mmr' | 'link' | 'unlink' | 'mode' | 'profile' | 'recent' | 'live' | 'recap' | 'log' | 'server' | 'graph' | 'daily' | 'weekly' | 'leaderboard' | 'track' | 'scout' | 'help';
 
 export interface CommandRequest {
   name: CommandName;
   callerId: string;
   /** Discord user whose linked account to show (defaults to caller). */
   targetUserId?: string;
+  /** /pay: the target is a bot */
+  targetIsBot?: boolean;
+  /** /pay amount: "500", "1k", "half", "all" */
+  amount?: string;
   guildId: string | null;
   canManageGuild: boolean;
   /** How the user invokes commands, for help/usage text: "/" or "$". */
@@ -177,7 +182,7 @@ export function helpEmbed(p: string): Embed {
           `${c('track add|remove|list')} accounts on the leaderboard (Manage Server)`,
           `${c('recap')} daily leaderboards every midnight, weekly on Mondays (Manage Server)`,
           `${c('log')} post every new game of the tracked accounts to a channel (Manage Server)`,
-          `${c('bet')} how bets work · ${c('bets #channel')} turn them on (Manage Server) · ${c('points')} your balance · ${c('bethistory')} your bets`,
+          `${c('bet')} how bets work · ${c('bets #channel')} turn them on (Manage Server) · ${c('points')} your balance · ${c('pay @user 500')} send points · ${c('bethistory')} your bets`,
           `${c('server')} tracked accounts and this server's recap / game log channels`,
         ].join('\n'),
       },
@@ -324,6 +329,13 @@ export async function runCommand(service: Service, req: CommandRequest): Promise
       return only(info('🎲 Bets', `Bets will be posted in <#${req.channelId}> when a tracked player starts a ranked game. Everyone starts with 1000 points; a win pays 2x.`));
     }
 
+    case 'pay':
+      try {
+        return service.bets.pay(needGuild(), req.callerId, req.targetUserId, req.amount, req.targetIsBot, p);
+      } catch (e) {
+        if (e instanceof BetError) throw new UserError(e.message);
+        throw e;
+      }
     case 'points':
       return service.bets.pointsReply(needGuild(), req.callerId, req.targetUserId ?? req.callerId);
 
