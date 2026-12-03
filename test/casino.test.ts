@@ -110,7 +110,7 @@ test('$casino: lobby, blackjack (stand, double, natural, bust, idle), slots', as
   assert.throws(() => casino.bjStart('g1', 'c1', 'u1', '0'), /whole number/);
   await assert.rejects(casino.spin('g1', 'c1', 'u1', '5'), /at least 10/);
   const s = await casino.spin('g1', 'c1', 'u1', '10');
-  assert.match(s.embed.description!, /BIG WIN: \+119,990/, s.embed.description);
+  assert.match(s.embed.description!, /BIG WIN: 120,000/, s.embed.description);
   assert.equal(casino.balance('u1'), 1300 + 119_990);
   assert.equal(s.files[0]!.name, 'slots.png');
   assert.equal(s.embed.image!.url, 'attachment://slots.png');

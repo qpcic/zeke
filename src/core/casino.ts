@@ -207,16 +207,16 @@ export class Casino {
     const pts = (lineBets: number) => Math.floor((lineBets * bet) / 10);
     const net = payout - bet;
     const freeLine = r.free.spins
-      ? `🎁 **${r.base.scatters} ${SYM.SC.short}!** ${r.free.spins} free spins at ${FREE_MULT}×: **+${fmt(pts(r.free.pay))}**${r.free.bestPay ? ` (best spin +${fmt(pts(r.free.bestPay))})` : ''}`
+      ? `🎁 **${r.base.scatters} ${SYM.SC.short}!** ${r.free.spins} free spins at ${FREE_MULT}×: won **${fmt(pts(r.free.pay))}**${r.free.bestPay ? ` (best spin ${fmt(pts(r.free.bestPay))})` : ''}`
       : '';
-    const lines = [...r.base.wins].sort((a, b) => b.pay - a.pay).slice(0, 4).map((w) => `${w.key === 'recipe' ? '🔨' : '•'} ${lineName(w)} → +${fmt(pts(w.pay))}`);
+    const lines = [...r.base.wins].sort((a, b) => b.pay - a.pay).slice(0, 4).map((w) => `${w.key === 'recipe' ? '🔨' : '•'} ${lineName(w)} → ${fmt(pts(w.pay))}`);
     const more = r.base.wins.length > 4 ? ` · ${r.base.wins.length - 4} more line${r.base.wins.length - 4 === 1 ? '' : 's'}` : '';
     const headline =
       jackpot ? `💰 **JACKPOT! ${fmt(jackpot)} points!**`
       : r.free.spins ? '🎁 **FREE SPINS!**'
-      : net >= bet * 9 ? `💥 **BIG WIN: +${fmt(net)}**`
-      : payout > bet ? `✅ **+${fmt(net)}**`
-      : payout > 0 ? `↩️ ${fmt(payout)} back (−${fmt(bet - payout)})`
+      : net >= bet * 9 ? `💥 **BIG WIN: ${fmt(payout)}**`
+      : payout > bet ? `✅ Won **${fmt(payout)}**`
+      : payout > 0 ? `↩️ Won **${fmt(payout)}**`
       : `❌ No win: −${fmt(bet)}`;
     const banner =
       jackpot ? { text: `JACKPOT · ${fmt(jackpot)}`, mood: 'jackpot' as const }
@@ -235,7 +235,7 @@ export class Casino {
           `<@${userId}> bet **${fmt(bet)}**: ${headline}`,
           lines.length ? `${lines.join('\n')}${more}` : '',
           freeLine,
-          jackpot ? `${r.free.spins ? 'Total' : 'With the lines'}: **+${fmt(net)}**` : r.free.spins ? `Total: **${net >= 0 ? '+' : ''}${fmt(net)}**` : '',
+          jackpot || r.free.spins ? `Total won: **${fmt(payout)}**` : '',
           `-# ${fmt(this.balance(userId))} points left · jackpot pot ${fmt(this.pot())}`,
         ].filter(Boolean).join('\n'),
         ...(png ? { image: { url: 'attachment://slots.png' } } : {}),
