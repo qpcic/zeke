@@ -190,6 +190,26 @@ export class Repo {
       ORDER BY w.points DESC, w.user_id LIMIT ?
     `).all(GLOBAL_WALLET, guildId, guildId, limit) as { user_id: string; points: number }[];
   }
+  /**
+   * Move points from one user to another in one go. False (nothing moves) if the sender
+   * doesn't have that many. The recipient gets a wallet (start points) first if they have none.
+   */
+  transferPoints(guildId: string | null, from: string, to: string, amount: number, start: number, at: number): boolean {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const res = this.db.prepare('UPDATE wallets SET points = points - ? WHERE guild_id = ? AND user_id = ? AND points >= ?').run(amount, GLOBAL_WALLET, from, amount);
+      if (!res.changes) { this.db.exec('ROLLBACK'); return false; }
+      this.db.prepare('INSERT OR IGNORE INTO wallets (guild_id, user_id, points) VALUES (?, ?, ?)').run(GLOBAL_WALLET, to, start);
+      this.db.prepare('UPDATE wallets SET points = points + ? WHERE guild_id = ? AND user_id = ?').run(amount, GLOBAL_WALLET, to);
+      this.db.prepare('INSERT INTO point_transfers (guild_id, from_user, to_user, amount, at) VALUES (?, ?, ?, ?, ?)').run(guildId, from, to, amount, at);
+      this.db.exec('COMMIT');
+      return true;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
   // ---- owner tools ($admin points) ----
   /** Add (or take, with a negative delta) points; never below 0. Returns the new balance. */
   walletAdjust(userId: string, delta: number, start: number): number {
@@ -215,7 +235,7 @@ export class Repo {
     const out = { rounds: n('bet_rounds'), bets: n('bets') + n('bet_props'), wallets: n('wallets') };
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      this.db.exec('DELETE FROM bet_props; DELETE FROM bets; DELETE FROM bet_rounds; DELETE FROM wallets;');
+      this.db.exec('DELETE FROM bet_props; DELETE FROM bets; DELETE FROM bet_rounds; DELETE FROM wallets; DELETE FROM point_transfers;');
       this.db.exec('COMMIT');
     } catch (e) {
       this.db.exec('ROLLBACK');

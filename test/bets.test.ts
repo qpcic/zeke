@@ -209,7 +209,7 @@ test('bets: odds from the teams\' ranks; props settle from the game; history and
   service.bets.place(id, 'f1', 'win', '100');
   const p1 = service.bets.placeProp(id, 'f1', 'kills', 'over', '100');
   assert.match(p1.note, /Star over 8\.5 kills\*\* at 1\.9× \(pays 190\)/);
-  service.bets.placeProp(id, 'f1', 'fb', 'yes', '50');
+  assert.ok(!menu.options.some((o) => o.value.startsWith('fb:')), 'no first blood bets');
   // game time: fixed 34.5 min line; Star's games are 30 min, so "under" is the safe side and pays little
   const timeUnder = menu.options.find((o) => o.value === 'time:under')!;
   assert.match(timeUnder.label, /^Game under 34\.5 min · 1\.\d+×$/);
@@ -226,7 +226,7 @@ test('bets: odds from the teams\' ranks; props settle from the game; history and
   service.bets.placeProp(id, 'f2', 'penta', 'yes', '10');
   assert.throws(() => service.bets.placeProp(id, 'f1', 'kills', 'under', '10'), /already took that prop/);
 
-  // Star goes 11/2 with first blood in a 25 minute win
+  // Star goes 11/2 in a 25 minute win
   mock.endLive(star.puuid);
   mock.play({
     matchId: `EUW1_${game.gameId}`, players: [{ puuid: star.puuid, team: 100 }], winner: 100, durationSec: 1500,
@@ -235,19 +235,18 @@ test('bets: odds from the teams\' ranks; props settle from the game; history and
   clock.advance(2 * MIN);
   await service.tick();
   const winOdds = Number(buttons[0]!.label.match(/([\d.]+)×/)![1]);
-  // f1: 1000 − 100 − 100 − 50 + 100·odds + 190 + 300
-  assert.equal(service.bets.balance('g1', 'f1'), 1000 - 250 + Math.round(100 * winOdds) + 190 + 300);
+  // f1: 1000 − 100 − 100 + 100·odds + 190
+  assert.equal(service.bets.balance('g1', 'f1'), 1000 - 200 + Math.round(100 * winOdds) + 190);
   // quadra: the triple-or-better prop wins, the penta doesn't
   assert.equal(service.bets.balance('g1', 'f2'), 1000 - 200 + Math.round(200 * underOdds) - 110 + 100 * tripleOdds);
   assert.match(round.reply.embed.fields![2]!.value, /Triple kill\*\* \d+× \(yes!\)/);
   assert.match(round.reply.embed.fields![2]!.value, /Penta kill\*\* \d+× \(no\): <@f2> 10 → lost/);
-  assert.match(round.reply.embed.description!, /11\/2 · 25 min · first blood · quadra kill/);
+  assert.match(round.reply.embed.description!, /11\/2 · 25 min · quadra kill/);
   assert.match(round.reply.embed.fields![2]!.value, /Kills over 8\.5\*\* 1\.9× \(11 \(over\)\): <@f1> 100 → \*\*\+90\*\*/);
-  assert.match(round.reply.embed.fields![2]!.value, /First blood: yes\*\* 6× \(got it\)/);
 
   const h = service.bets.historyReply('g1', 'f1');
-  assert.match(h.embed.description!, /\*\*3\/3\*\* bets won \(100%\)/);
-  assert.match(h.embed.fields![0]!.value, /✅ \*\*\+250\*\* · Star gets first blood · 50 @ 6×/);
+  assert.match(h.embed.description!, /\*\*2\/2\*\* bets won \(100%\)/);
+  assert.match(h.embed.fields![0]!.value, /✅ \*\*\+90\*\* · Star over 8\.5 kills · 100 @ 1\.9×/);
   assert.match(h.embed.description!, /Backs \*\*Star\*\* most \(1 bets\)/);
 });
 

@@ -34,6 +34,7 @@ const ALIASES: Record<string, CommandName> = {
   bets: 'bets', betting: 'bets',
   bet: 'betinfo', betinfo: 'betinfo', bethelp: 'betinfo',
   points: 'points', pts: 'points', bal: 'points', balance: 'points', wallet: 'points',
+  pay: 'pay', send: 'pay', tip: 'pay', transfer: 'pay',
   bethistory: 'bethistory', bh: 'bethistory', mybets: 'bethistory', betlog: 'bethistory',
   server: 'server', serverinfo: 'server', settings: 'server',
   live: 'live', lg: 'live', ingame: 'live', spectate: 'live', game: 'live',
@@ -121,6 +122,13 @@ export function parsePrefix(
     style: prefix,
   };
   let words = rest.filter(Boolean);
+
+  // "$pay @user 500": the first mention typed in the message (not a reply's author), then the amount
+  if (name === 'pay') {
+    req.targetUserId = /<@!?(\d+)>/.exec(content)?.[1];
+    req.amount = words[0];
+    return req;
+  }
 
   // Queue is always the LAST argument ("$daily @friend flex", "$lb week flex"); default Solo/Duo.
   if (name === 'recent' || name === 'graph' || name === 'daily' || name === 'weekly' || name === 'leaderboard' || name === 'mode' || name === 'ladder' || name === 'champ' || name === 'roles' || name === 'mmr') {
@@ -563,6 +571,7 @@ export function createPrefixHandler(
       mentionedChannelId: msg.mentions.channels.first()?.id,
     });
     if (!req) return;
+    if (req.name === 'pay' && req.targetUserId) req.targetIsBot = msg.mentions.users.get(req.targetUserId)?.bot ?? false;
     req.guildName = msg.guild?.name;
     req.serverCount = msg.client.guilds.cache.size;
 

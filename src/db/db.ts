@@ -311,6 +311,18 @@ export const MIGRATIONS: string[] = [
   -- bet post header: the focus team's win chance and both teams' average rank
   ALTER TABLE bet_rounds ADD COLUMN matchup TEXT;
   `,
+  /* 24 */ `
+  -- /pay: points sent between users
+  CREATE TABLE point_transfers (
+    id        INTEGER PRIMARY KEY,
+    guild_id  TEXT,
+    from_user TEXT NOT NULL,
+    to_user   TEXT NOT NULL,
+    amount    INTEGER NOT NULL,
+    at        INTEGER NOT NULL
+  );
+  CREATE INDEX point_transfers_from ON point_transfers(from_user, at);
+  `,
 ];
 
 export type DB = DatabaseSync;

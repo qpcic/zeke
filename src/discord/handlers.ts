@@ -49,6 +49,8 @@ function toRequest(i: ChatInputCommandInteraction): CommandRequest {
     name: i.commandName as CommandName,
     callerId: i.user.id,
     targetUserId: o.getUser('user')?.id,
+    targetIsBot: o.getUser('user')?.bot ?? false,
+    amount: i.commandName === 'pay' ? o.getString('amount') ?? undefined : undefined,
     guildId: i.guildId,
     guildName: i.guild?.name,
     serverCount: i.client.guilds.cache.size,
