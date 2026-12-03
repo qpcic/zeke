@@ -79,6 +79,15 @@ export async function renderSlots(spin: SpinResult, banner: { text: string; mood
         ctx.textAlign = 'left';
       }
       const hit = won.has(id), sc = scatter.has(id);
+      if (SYM[k].prismatic) {
+        // Arena prismatic items: a rainbow ring
+        const g = ctx.createLinearGradient(x, y, x + CELL, y + CELL);
+        ['#ff5c6c', '#f5c542', '#3fb950', '#4c8dff', '#b28dff'].forEach((c, i) => g.addColorStop(i / 4, c));
+        rounded(ctx, x + 3, y + 3, CELL - 6, CELL - 6, 10);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = g;
+        ctx.stroke();
+      }
       if (anything && !hit && !sc) {
         ctx.fillStyle = 'rgba(22,23,26,0.55)';
         rounded(ctx, x, y, CELL, CELL, 12);

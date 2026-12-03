@@ -10,24 +10,33 @@
  *   during free spins add spins.
  * - Jackpot: 5+ Mejai's on any spin wins the shared pot (every spin in every server adds 1%).
  *
- * With these weights and pays the machine returns ~94.5% (lines ~57%, recipe ~15%, free spins
- * ~22%) plus the 1% that feeds the pot; a win of more than the bet ~22% of spins, free spins about
- * one spin in 64, the jackpot about one in 6,300 (simulated, see test/slots.test.ts).
+ * Items run from components (Long Sword, Ruby Crystal…) up to Arena prismatics (Dragonheart, Demon
+ * King's Crown and the Golden Spatula, whose 5 on a line pays 2,500× the bet).
+ * With these weights and pays the machine returns ~93.5% (lines and recipe ~75%, free spins ~18%)
+ * plus the 1% that feeds the pot. It's swingy: a win of more than the bet ~14% of spins, 100×+ about
+ * one spin in 1,150, free spins one in ~78, the jackpot one in ~9,500 (simulated with 1.6M spins).
  */
 
-export type SymKey = 'LS' | 'PX' | 'CL' | 'BF' | 'ZH' | 'IE' | 'RB' | 'W' | 'SC';
-export interface SlotSymbol { key: SymKey; id: number; name: string; short: string; weight: number; pays?: [number, number, number] }
+export type SymKey = 'LS' | 'RC' | 'AT' | 'PX' | 'CL' | 'BF' | 'NR' | 'ZH' | 'IE' | 'RB' | 'DH' | 'DK' | 'GS' | 'W' | 'SC';
+export interface SlotSymbol { key: SymKey; id: number; name: string; short: string; weight: number; pays?: [number, number, number]; prismatic?: boolean }
 
+/** Common components up to Arena prismatics; pays are for 3 / 4 / 5 on a line, × the line bet. */
 export const SYMBOLS: SlotSymbol[] = [
-  { key: 'LS', id: 1036, name: 'Long Sword', short: 'Long Sword', weight: 26, pays: [4, 14, 40] },
-  { key: 'PX', id: 1037, name: 'Pickaxe', short: 'Pickaxe', weight: 24, pays: [4, 14, 40] },
-  { key: 'CL', id: 1018, name: 'Cloak of Agility', short: 'Cloak', weight: 22, pays: [7, 20, 60] },
-  { key: 'BF', id: 1038, name: 'B. F. Sword', short: 'B. F. Sword', weight: 14, pays: [15, 45, 150] },
-  { key: 'ZH', id: 3157, name: "Zhonya's Hourglass", short: "Zhonya's", weight: 9, pays: [35, 110, 375] },
-  { key: 'IE', id: 3031, name: 'Infinity Edge', short: 'Infinity Edge', weight: 6, pays: [75, 225, 750] },
-  { key: 'RB', id: 3089, name: "Rabadon's Deathcap", short: "Rabadon's", weight: 3, pays: [150, 550, 2000] },
-  { key: 'W', id: 3026, name: 'Guardian Angel', short: 'Guardian Angel', weight: 4 },
-  { key: 'SC', id: 3041, name: "Mejai's Soulstealer", short: "Mejai's", weight: 4 },
+  { key: 'LS', id: 1036, name: 'Long Sword', short: 'Long Sword', weight: 22, pays: [7, 20, 60] },
+  { key: 'RC', id: 1028, name: 'Ruby Crystal', short: 'Ruby Crystal', weight: 21, pays: [7, 20, 60] },
+  { key: 'AT', id: 1052, name: 'Amplifying Tome', short: 'Amp Tome', weight: 19, pays: [7, 20, 60] },
+  { key: 'PX', id: 1037, name: 'Pickaxe', short: 'Pickaxe', weight: 17, pays: [9, 25, 75] },
+  { key: 'CL', id: 1018, name: 'Cloak of Agility', short: 'Cloak', weight: 15, pays: [12, 35, 100] },
+  { key: 'BF', id: 1038, name: 'B. F. Sword', short: 'B. F. Sword', weight: 11, pays: [20, 70, 200] },
+  { key: 'NR', id: 1058, name: 'Needlessly Large Rod', short: 'Large Rod', weight: 10, pays: [25, 90, 300] },
+  { key: 'ZH', id: 3157, name: "Zhonya's Hourglass", short: "Zhonya's", weight: 7, pays: [60, 200, 900] },
+  { key: 'IE', id: 3031, name: 'Infinity Edge', short: 'Infinity Edge', weight: 5, pays: [100, 450, 1500] },
+  { key: 'RB', id: 3089, name: "Rabadon's Deathcap", short: "Rabadon's", weight: 4, pays: [150, 750, 3000] },
+  { key: 'DH', id: 447106, name: 'Dragonheart', short: 'Dragonheart', weight: 3, pays: [300, 1500, 6000], prismatic: true },
+  { key: 'DK', id: 443056, name: "Demon King's Crown", short: "Demon King's Crown", weight: 2, pays: [600, 3000, 12000], prismatic: true },
+  { key: 'GS', id: 4403, name: 'The Golden Spatula', short: 'Golden Spatula', weight: 1, pays: [1000, 5000, 25000], prismatic: true },
+  { key: 'W', id: 3026, name: 'Guardian Angel', short: 'Guardian Angel', weight: 10 },
+  { key: 'SC', id: 3041, name: "Mejai's Soulstealer", short: "Mejai's", weight: 5 },
 ];
 export const SYM = Object.fromEntries(SYMBOLS.map((s) => [s.key, s])) as Record<SymKey, SlotSymbol>;
 
@@ -49,7 +58,7 @@ export const JACKPOT_SCATTERS = 5;
 export const POT_SHARE = 0.01;
 export const POT_SEED = 10_000;
 /** About how many spins a jackpot takes on average (simulated). */
-export const JACKPOT_EVERY = 6300;
+export const JACKPOT_EVERY = 9500;
 export const MIN_BET = 10;
 
 /** grid[reel][row] */

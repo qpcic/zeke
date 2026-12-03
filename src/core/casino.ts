@@ -91,7 +91,7 @@ export class Casino {
             name: `🎰 Slots · jackpot pot ${fmt(this.pot())}`,
             value: [
               `5 reels, 10 lines; your bet is split over the lines (min ${MIN_BET}). 3, 4 or 5 of an item from the left pay:`,
-              SYMBOLS.filter((x) => x.pays).reverse().map((x) => `**${x.short}** ${x.pays!.map((n) => n / 10).join(' / ')}×`).join(' · '),
+              SYMBOLS.filter((x) => x.pays).reverse().map((x) => `${x.prismatic ? '🌈 ' : ''}**${x.short}** ${x.pays!.map((n) => n / 10).join(' / ')}×`).join(' · '),
               `🛡️ **${SYM.W.short}** is wild (reels 2–4)`,
               `🔨 **${SYM.BF.short} → ${SYM.PX.short} → ${SYM.CL.short}** on reels 1–3 of a line builds an **Infinity Edge**: ${RECIPE_PAY / 10}×`,
               `🎁 **${SYM.SC.short}** ×3 / ×4 / ×5 anywhere: ${FREE_SPINS[3]} / ${FREE_SPINS[4]} / ${FREE_SPINS[5]} free spins, wins ×${FREE_MULT}`,
