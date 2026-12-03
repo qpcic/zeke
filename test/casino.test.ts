@@ -54,7 +54,7 @@ test('$casino: lobby, blackjack (stand, double, natural, bust, idle), slots', as
   const lobby = await runCommand(service, { ...ctx, style: '$', name: 'casino' });
   assert.match(lobby.embed.description!, /You have \*\*1,000\*\* points/);
   assert.deepEqual((lobby.components![0] as any).components.map((b: any) => b.custom_id), ['cas:bj', 'cas:sl', 'cas:bal', 'cas:stats']);
-  assert.match(JSON.stringify(lobby.embed.fields), /Rabadon's\*\* 15 \/ 55 \/ 200×/);
+  assert.match(JSON.stringify(lobby.embed.fields), /🌈 \*\*Golden Spatula\*\* 100 \/ 500 \/ 2500×/);
   assert.match(lobby.embed.fields![1]!.name, /jackpot pot 10,000/);
 
   // stand on 17, dealer 16 draws a 5: dealer 21 wins
@@ -105,13 +105,13 @@ test('$casino: lobby, blackjack (stand, double, natural, bust, idle), slots', as
   // can't bet more than you have
   assert.throws(() => casino.bjStart('g1', 'c1', 'u1', '99999'), /from 1 to 1,300/);
 
-  // slots: everything Rabadon's (wild-free reels 1 and 5 too): 10 lines × 5 Rabadon's
+  // slots: Demon King's Crown on reels 1 and 5, Guardian Angels between: 10 lines × 5 Crowns
   service.casinoRng = () => 0.95;
   assert.throws(() => casino.bjStart('g1', 'c1', 'u1', '0'), /whole number/);
   await assert.rejects(casino.spin('g1', 'c1', 'u1', '5'), /at least 10/);
   const s = await casino.spin('g1', 'c1', 'u1', '10');
-  assert.match(s.embed.description!, /BIG WIN: \+19,990/, s.embed.description);
-  assert.equal(casino.balance('u1'), 1300 + 19_990);
+  assert.match(s.embed.description!, /BIG WIN: \+119,990/, s.embed.description);
+  assert.equal(casino.balance('u1'), 1300 + 119_990);
   assert.equal(s.files[0]!.name, 'slots.png');
   assert.equal(s.embed.image!.url, 'attachment://slots.png');
   assert.equal((s.components![0] as any).components[0].custom_id, 'cas:sla:u1:10');
@@ -124,7 +124,7 @@ test('$casino: lobby, blackjack (stand, double, natural, bust, idle), slots', as
   assert.match(jp.embed.description!, /15 Mejai's!\*\* 20 free spins/);
   assert.equal(casino.pot(), 10_000, 'pot starts again');
   const after = casino.balance('u1');
-  assert.ok(after > 21_290 + 10_000, `${after}`);
+  assert.ok(after > 121_290 + 10_000, `${after}`);
 
   const lobby2 = casino.lobby('u1');
   assert.match(lobby2.embed.description!, /Casino so far: 7 games/);

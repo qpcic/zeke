@@ -15,7 +15,7 @@ test('slots: line wins, wilds, recipe, scatters', () => {
   const mid = s.wins.find((w) => w.line === 0)!;
   assert.equal(mid.key, 'BF');
   assert.equal(mid.count, 4);
-  assert.equal(mid.pay, 45);
+  assert.equal(mid.pay, 70);
   // the recipe on the top row: B. F. → Pickaxe → Cloak
   s = evaluate(g('BF PX CL LS ZH', 'LS CL ZH IE PX', 'ZH LS IE PX CL'));
   const rec = s.wins.find((w) => w.line === 1)!;
@@ -30,14 +30,23 @@ test('slots: line wins, wilds, recipe, scatters', () => {
   assert.equal(s.scatters, 3);
   // 5 Rabadon's on the bottom row
   s = evaluate(g(FILL, 'PX LS CL IE ZH', 'RB RB RB RB RB'));
-  assert.equal(s.wins.find((w) => w.line === 2)!.pay, 2000);
+  assert.equal(s.wins.find((w) => w.line === 2)!.pay, 3000);
+  // 5 Golden Spatulas: 25,000 line bets = 2,500× the bet
+  s = evaluate(g(FILL, 'GS GS GS GS GS', 'PX LS CL IE ZH'));
+  assert.equal(s.wins.find((w) => w.line === 0)!.pay, 25_000);
 });
 
 test('slots: free spins and payback over many spins (seeded)', () => {
-  let seed = 12345;
-  const rng = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  // mulberry32: a plain LCG is too streaky for 15 draws a grid and skews the numbers
+  let a = 12345;
+  const rng = () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
   let paid = 0, back = 0, fs = 0;
-  const N = 40_000;
+  const N = 60_000;
   for (let i = 0; i < N; i++) {
     const r = play(rng);
     paid += 10;
@@ -45,6 +54,6 @@ test('slots: free spins and payback over many spins (seeded)', () => {
     if (r.free.spins) fs++;
   }
   const rtp = back / paid;
-  assert.ok(rtp > 0.85 && rtp < 1.03, `rtp ${rtp}`);
-  assert.ok(fs > N / 120 && fs < N / 35, `free spins ${fs}`);
+  assert.ok(rtp > 0.8 && rtp < 1.1, `rtp ${rtp}`); // big prizes make short runs swing
+  assert.ok(fs > N / 110 && fs < N / 55, `free spins ${fs}`);
 });
