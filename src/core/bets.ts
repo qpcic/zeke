@@ -749,6 +749,7 @@ export class Bets {
               `${c('points')} your balance and the richest bettors here`,
               `${c('bethistory')} your last bets, hit rate and who you back most`,
               `${c('pay @user 500')} send someone your points`,
+              `${c('casino')} blackjack and slots with your points`,
               `${c('bets #channel')} / ${c('bets off')} turn bets on or off *(Manage Server)*`,
             ].join('\n'),
             inline: false,

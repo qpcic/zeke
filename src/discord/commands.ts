@@ -144,6 +144,10 @@ export const commands: RESTPostAPIChatInputApplicationCommandsJSONBody[] = [
     .addUserOption((o) => o.setName('user').setDescription("Someone else's points"))
     .toJSON(),
 
+  new SlashCommandBuilder().setName('casino').setDescription('Blackjack and League item slots for your bet points')
+    .setIntegrationTypes(SERVER_ONLY.integrations).setContexts(SERVER_ONLY.contexts)
+    .toJSON(),
+
   new SlashCommandBuilder().setName('pay').setDescription('Send some of your bet points to someone')
     .setIntegrationTypes(SERVER_ONLY.integrations).setContexts(SERVER_ONLY.contexts)
     .addUserOption((o) => o.setName('user').setDescription('Who gets the points').setRequired(true))

@@ -32,6 +32,7 @@ import { championName } from '../assets/ddragon.ts';
 import { performances } from './performance.ts';
 import { renderScoreboard } from '../render/image/scoreboard.ts';
 import { Bets } from './bets.ts';
+import { Casino } from './casino.ts';
 import { assignRoles, LIVE_ROLES, roleCounts, type RoleCounts } from './liveRoles.ts';
 import { InhouseAdmin } from './inhouseAdmin.ts';
 import { renderLpCompare } from '../render/image/lpCompare.ts';
@@ -169,6 +170,13 @@ export class Service {
     }, async (player, game) => ({ png: await this.liveImage(player, game), history: this.lobbyHistory(player, game) }));
     return this.betsImpl;
   }
+  /** $casino: blackjack and slots for bet points. */
+  private casinoImpl: Casino | null = null;
+  casinoRng: () => number = Math.random;
+  get casino(): Casino {
+    this.casinoImpl ??= new Casino(this.repo, this.now, this.log, this.assets, () => this.casinoRng());
+    return this.casinoImpl;
+  }
   setBetChannel(guildId: string, channelId: string | null) {
     this.repo.ensureGuild(guildId, this.defaultTz);
     this.repo.setBetChannel(guildId, channelId);
@@ -180,6 +188,7 @@ export class Service {
   setLogPoster(poster: LogPoster | null, gameLogChannelId?: string) {
     this.logPoster = poster;
     this.bets.setPoster(poster);
+    this.casino.setPoster(poster);
     this.gameLogChannel = gameLogChannelId || null;
   }
 
@@ -1915,6 +1924,7 @@ export class Service {
       const { games, adjustments, requests } = await this.tracker.checkPending();
       if (games.length || adjustments.length) await this.afterTick(games, adjustments, []);
       else await this.bets.update(); // lock bets on time even between regular polls
+      await this.casino.sweep();
       return { games: games.length, requests };
     });
   }

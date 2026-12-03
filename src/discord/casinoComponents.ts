@@ -1,0 +1,85 @@
+import { MessageFlags, type ButtonInteraction, type ModalSubmitInteraction } from 'discord.js';
+import { CASINO_PREFIX, CasinoError } from '../core/casino.ts';
+import type { Service } from '../core/service.ts';
+import type { CommandLogger } from './commandLog.ts';
+import { editPayload, payload } from './handlers.ts';
+
+/** The bet box for a game picked in the lobby. */
+export function casinoModal(game: 'bj' | 'sl', balance: number) {
+  return {
+    title: game === 'bj' ? '🃏 Blackjack' : '🎰 Slots',
+    custom_id: `${CASINO_PREFIX}m${game}`,
+    components: [{
+      type: 1,
+      components: [{
+        type: 4, custom_id: 'amount', style: 1, required: true, max_length: 12,
+        label: `Bet (you have ${balance.toLocaleString('en-US')})`.slice(0, 45),
+        placeholder: '100, 1k, half or all',
+        value: String(Math.min(100, Math.max(1, balance))),
+      }],
+    }],
+  };
+}
+
+export async function onCasinoComponent(service: Service, i: ButtonInteraction | ModalSubmitInteraction, log: (m: string) => void, cmdLog?: CommandLogger) {
+  const parts = i.customId.slice(CASINO_PREFIX.length).split(':');
+  const casino = service.casino;
+  const started = Date.now();
+  const audit = (text: string, ok = true, error?: string) => cmdLog?.({
+    text, name: 'casino', style: 'panel', userId: i.user.id, userName: i.user.username,
+    guildId: i.guildId, guildName: i.guild?.name, channelId: i.channelId, ok, error, ms: Date.now() - started,
+  });
+  try {
+    const [kind, a, b] = parts;
+    if (i.isModalSubmit()) {
+      const amount = i.fields.getTextInputValue('amount');
+      if (kind === 'mbj') {
+        const { id, reply } = casino.bjStart(i.guildId, i.channelId, i.user.id, amount);
+        await i.reply({ ...payload(reply), allowedMentions: { parse: [] } });
+        const m = await i.fetchReply();
+        casino.setMessage(id, i.channelId, m.id);
+        audit(`blackjack ${amount}`);
+      } else if (kind === 'msl') {
+        await i.deferReply();
+        const r = await casino.spin(i.guildId, i.channelId, i.user.id, amount);
+        await i.editReply({ ...payload(r), allowedMentions: { parse: [] } });
+        audit(`slots ${amount}`);
+      }
+      return;
+    }
+    // buttons
+    if (kind === 'bj' || kind === 'sl') {
+      await i.showModal(casinoModal(kind, casino.balance(i.user.id)));
+      return;
+    }
+    if (kind === 'bal') {
+      await i.reply({ ...payload(service.bets.pointsReply(i.guildId ?? '', i.user.id)), flags: MessageFlags.Ephemeral });
+      return;
+    }
+    if (kind === 'h' || kind === 's' || kind === 'd') {
+      await i.update(editPayload(casino.bjAction(Number(a), i.user.id, kind)));
+      return;
+    }
+    if (kind === 'bja' || kind === 'sla') {
+      // same bet again, on the same message; only the player who played it
+      if (a !== i.user.id) throw new CasinoError('Open your own game with `$casino`.');
+      if (kind === 'bja') {
+        const { id, reply } = casino.bjStart(i.guildId, i.channelId, i.user.id, b!);
+        await i.update(editPayload(reply));
+        casino.setMessage(id, i.channelId, i.message.id);
+        audit(`blackjack again ${b}`);
+      } else {
+        await i.deferUpdate();
+        await i.editReply(editPayload(await casino.spin(i.guildId, i.channelId, i.user.id, b!)));
+        audit(`slots again ${b}`);
+      }
+    }
+  } catch (e) {
+    const msg = e instanceof CasinoError ? e.message : 'Something went wrong at the casino.';
+    if (!(e instanceof CasinoError)) log(`casino failed: ${(e as Error).stack}`);
+    audit(i.customId, false, (e as Error).message);
+    const r = { content: msg, flags: MessageFlags.Ephemeral } as const;
+    if (i.replied || i.deferred) await i.followUp(r).catch(() => {});
+    else await i.reply(r).catch(() => {});
+  }
+}

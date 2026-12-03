@@ -18,6 +18,8 @@ import { parseMode } from '../core/inhouse.ts';
 import { INHOUSE_PREFIX } from '../core/inhouseAdmin.ts';
 import { config } from '../config.ts';
 import { onBetComponent } from './betComponents.ts';
+import { onCasinoComponent } from './casinoComponents.ts';
+import { CASINO_PREFIX } from '../core/casino.ts';
 import { GLOG_PREFIX, RECAP_PREFIX } from './recapPanel.ts';
 
 export const payload = (r: Reply) => ({
@@ -159,6 +161,10 @@ export function createInteractionHandler(service: Service, log: (m: string) => v
         if (i.deferred || i.replied) await i.followUp(r).catch(() => {});
         else await i.reply(r).catch(() => {});
       }
+      return;
+    }
+    if ((i.isButton() || i.isModalSubmit()) && i.customId.startsWith(CASINO_PREFIX)) {
+      await onCasinoComponent(service, i, log, cmdLog);
       return;
     }
     if ((i.isButton() || i.isModalSubmit() || i.isStringSelectMenu()) && i.customId.startsWith(BET_PREFIX)) {

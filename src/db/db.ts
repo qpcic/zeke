@@ -323,6 +323,25 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX point_transfers_from ON point_transfers(from_user, at);
   `,
+  /* 25 */ `
+  -- $casino: blackjack hands (kept while playing, so a redeploy doesn't lose them) and slot spins
+  CREATE TABLE casino_games (
+    id         INTEGER PRIMARY KEY,
+    kind       TEXT NOT NULL,      -- blackjack | slots
+    guild_id   TEXT,
+    channel_id TEXT,
+    message_id TEXT,
+    user_id    TEXT NOT NULL,
+    bet        INTEGER NOT NULL,   -- total stake (a doubled hand has twice the opening bet)
+    payout     INTEGER,            -- null while playing
+    state      TEXT NOT NULL,      -- JSON: cards, or the slot reels
+    status     TEXT NOT NULL,      -- playing | done
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX casino_games_playing ON casino_games(status, updated_at);
+  CREATE INDEX casino_games_user ON casino_games(user_id, kind);
+  `,
 ];
 
 export type DB = DatabaseSync;
