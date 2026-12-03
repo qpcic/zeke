@@ -70,19 +70,18 @@ export const LATE_MS = 8 * 60_000;
  * Parlays (one game only): 2–PARLAY_MAX picks from one bet post (Win / Lose and props), all must hit.
  * Stored as a prop row with market PARLAY and the picks in `side` ("main:win,kills:over").
  * Picks on one game tend to go together (a win and lots of kills), so the multiplied odds get
- * PARLAY_CUT taken off per extra pick, and are capped at PARLAY_MAX_ODDS.
+ * PARLAY_CUT taken off per extra pick. No cap: a long shot pays what it's worth.
  */
 export const PARLAY = 'parlay';
 export const PARLAY_MAX = 5;
 const PARLAY_CUT = 0.9;
-export const PARLAY_MAX_ODDS = 50;
 export interface Leg { market: string; side: string }
 export const parseLegs = (s: string): Leg[] => s.split(',').filter(Boolean).map((x) => { const [market = '', side = ''] = x.split(':'); return { market, side }; });
 export const legsKey = (legs: Leg[]) => legs.map((l) => `${l.market}:${l.side}`).join(',');
 export function parlayOdds(each: number[]): number {
   if (each.length <= 1) return each[0] ?? 1;
   const raw = each.reduce((a, b) => a * b, 1) * PARLAY_CUT ** (each.length - 1);
-  return Math.min(PARLAY_MAX_ODDS, Math.max(1.05, Math.round(raw * 20) / 20));
+  return Math.max(1.05, Math.round(raw * 20) / 20);
 }
 
 export class BetError extends Error {}
@@ -654,7 +653,7 @@ export class Bets {
             name: '🧾 Parlays',
             value: [
               `Tick 2–${PARLAY_MAX} picks from one game in the parlay menu (Win / Lose and props). **Every pick has to hit**; one miss and it's lost.`,
-              `The odds multiply, minus ${Math.round((1 - PARLAY_CUT) * 100)}% per extra pick (picks on one game tend to go together), up to ${PARLAY_MAX_ODDS}×. One parlay per game.`,
+              `The odds multiply, minus ${Math.round((1 - PARLAY_CUT) * 100)}% per extra pick (picks on one game tend to go together), with no cap. One parlay per game.`,
             ].join('\n'),
             inline: false,
           },
