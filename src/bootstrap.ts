@@ -27,6 +27,7 @@ export function bootstrap(overrides: { riot?: Partial<RiotClientOptions>; sink?:
     rankRefreshSec: config.rankRefreshSec,
     log,
     now: overrides.now,
+    watchLive: (now) => repo.betWatchPlayers(now),
   });
   const sink = overrides.sink ?? new TerminalSink(config.previewDir);
   const service = new Service(repo, riot, tracker, sink, config.defaultTz, log, overrides.now, assets, config.defaultRegion);

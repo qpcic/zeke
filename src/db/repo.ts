@@ -15,6 +15,10 @@ export interface BetRoundRow {
 /** Wallets are per Discord user, kept under one key (the column used to be a server id). */
 export const GLOBAL_WALLET = '*';
 export interface BetRow { round_id: number; user_id: string; side: 'win' | 'loss'; amount: number; payout: number | null; placed_at: number; odds: number }
+export interface CasinoRow {
+  id: number; kind: string; guild_id: string | null; channel_id: string | null; message_id: string | null; user_id: string;
+  bet: number; payout: number | null; state: string; status: 'playing' | 'done'; created_at: number; updated_at: number;
+}
 export interface PropRow { round_id: number; user_id: string; market: string; side: string; odds: number; amount: number; payout: number | null; placed_at: number }
 export interface PlayerRow {
   puuid: string; platform: Platform; game_name: string; tag_line: string;
@@ -210,6 +214,78 @@ export class Repo {
     }
   }
 
+  // ---- casino ----
+  /**
+   * Take the stake and record a game in one go; with a payout (slots) it's settled right away.
+   * Null if they don't have that many points.
+   */
+  casinoStart(g: { kind: string; guild_id: string | null; channel_id: string | null; user_id: string; bet: number; state: string; payout?: number | null }, start: number, at: number): number | null {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare('INSERT OR IGNORE INTO wallets (guild_id, user_id, points) VALUES (?, ?, ?)').run(GLOBAL_WALLET, g.user_id, start);
+      const res = this.db.prepare('UPDATE wallets SET points = points - ? WHERE guild_id = ? AND user_id = ? AND points >= ?').run(g.bet, GLOBAL_WALLET, g.user_id, g.bet);
+      if (!res.changes) { this.db.exec('ROLLBACK'); return null; }
+      const done = g.payout !== undefined && g.payout !== null;
+      const id = Number(this.db.prepare(`INSERT INTO casino_games (kind, guild_id, channel_id, user_id, bet, payout, state, status, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(g.kind, g.guild_id, g.channel_id, g.user_id, g.bet, done ? g.payout! : null, g.state, done ? 'done' : 'playing', at, at).lastInsertRowid);
+      if (done && g.payout) this.db.prepare('UPDATE wallets SET points = points + ? WHERE guild_id = ? AND user_id = ?').run(g.payout, GLOBAL_WALLET, g.user_id);
+      this.db.exec('COMMIT');
+      return id;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+  casinoGet(id: number) {
+    return this.db.prepare('SELECT * FROM casino_games WHERE id = ?').get(id) as CasinoRow | undefined;
+  }
+  casinoSetMessage(id: number, channelId: string | null, messageId: string) {
+    this.db.prepare('UPDATE casino_games SET channel_id = COALESCE(?, channel_id), message_id = ? WHERE id = ?').run(channelId, messageId, id);
+  }
+  /** A move in a hand still being played (only while status is playing). */
+  casinoUpdate(id: number, state: string, at: number): boolean {
+    return !!this.db.prepare("UPDATE casino_games SET state = ?, updated_at = ? WHERE id = ? AND status = 'playing'").run(state, at, id).changes;
+  }
+  /** Double down: take the extra stake. False if they can't cover it. */
+  casinoRaise(id: number, userId: string, extra: number, state: string, at: number): boolean {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const res = this.db.prepare('UPDATE wallets SET points = points - ? WHERE guild_id = ? AND user_id = ? AND points >= ?').run(extra, GLOBAL_WALLET, userId, extra);
+      if (!res.changes) { this.db.exec('ROLLBACK'); return false; }
+      this.db.prepare("UPDATE casino_games SET bet = bet + ?, state = ?, updated_at = ? WHERE id = ? AND status = 'playing'").run(extra, state, at, id);
+      this.db.exec('COMMIT');
+      return true;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+  /** Finish a hand and pay it out (once). */
+  casinoSettle(id: number, state: string, payout: number, at: number): boolean {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = this.db.prepare("SELECT user_id FROM casino_games WHERE id = ? AND status = 'playing'").get(id) as { user_id: string } | undefined;
+      if (!row) { this.db.exec('ROLLBACK'); return false; }
+      this.db.prepare("UPDATE casino_games SET state = ?, payout = ?, status = 'done', updated_at = ? WHERE id = ?").run(state, payout, at, id);
+      if (payout) this.db.prepare('UPDATE wallets SET points = points + ? WHERE guild_id = ? AND user_id = ?').run(payout, GLOBAL_WALLET, row.user_id);
+      this.db.exec('COMMIT');
+      return true;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+  /** Hands left mid-play since before this time. */
+  casinoStale(beforeMs: number) {
+    return this.db.prepare("SELECT * FROM casino_games WHERE status = 'playing' AND updated_at < ?").all(beforeMs) as unknown as CasinoRow[];
+  }
+  /** One user's casino record: games, net, biggest win. */
+  casinoStats(userId: string) {
+    const r = this.db.prepare(`SELECT COUNT(*) AS games, COALESCE(SUM(payout - bet), 0) AS net, COALESCE(MAX(payout - bet), 0) AS best
+      FROM casino_games WHERE user_id = ? AND status = 'done'`).get(userId) as { games: number; net: number; best: number };
+    return { games: Number(r.games), net: Number(r.net), best: Number(r.best) };
+  }
+
   // ---- owner tools ($admin points) ----
   /** Add (or take, with a negative delta) points; never below 0. Returns the new balance. */
   walletAdjust(userId: string, delta: number, start: number): number {
@@ -235,7 +311,7 @@ export class Repo {
     const out = { rounds: n('bet_rounds'), bets: n('bets') + n('bet_props'), wallets: n('wallets') };
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      this.db.exec('DELETE FROM bet_props; DELETE FROM bets; DELETE FROM bet_rounds; DELETE FROM wallets; DELETE FROM point_transfers;');
+      this.db.exec('DELETE FROM bet_props; DELETE FROM bets; DELETE FROM bet_rounds; DELETE FROM wallets; DELETE FROM point_transfers; DELETE FROM casino_games;');
       this.db.exec('COMMIT');
     } catch (e) {
       this.db.exec('ROLLBACK');
@@ -440,6 +516,14 @@ export class Repo {
   /** Players whose next poll is due. */
   duePlayers(nowMs: number) {
     return this.db.prepare('SELECT * FROM players WHERE next_poll_at <= ? ORDER BY next_poll_at, created_at').all(nowMs) as unknown as PlayerRow[];
+  }
+  /** Players tracked in a server with bets on that aren't due for a poll (idle): their game starts are watched every tick. */
+  betWatchPlayers(nowMs: number) {
+    return this.db.prepare(`
+      SELECT DISTINCT p.* FROM players p
+      JOIN tracked t ON t.puuid = p.puuid JOIN guilds g ON g.guild_id = t.guild_id
+      WHERE g.bet_channel_id IS NOT NULL AND p.next_poll_at > ?
+    `).all(nowMs) as unknown as PlayerRow[];
   }
   /** Linked by someone or on a server leaderboard. */
   isAnchored(puuid: string): boolean {

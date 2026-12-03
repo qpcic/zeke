@@ -11,6 +11,7 @@ const IDS_FALLBACK_MS = 15 * 60_000; // check the match list at least this often
 const POST_GAME_MS = 10 * 60_000; // keep checking this long after a game ends (match-v5 lags a bit)
 const POST_GAME_LIST_MS = 110_000; // …with the match list at most this often
 const IN_GAME_MAX_MS = 60 * 60_000; // in a game this long without a list check: check anyway
+const WATCH_MAX = 40; // idle players watched for a game start per tick (spectator calls, platform host)
 
 export interface TrackerOptions {
   trackedQueues: number[];
@@ -18,6 +19,11 @@ export interface TrackerOptions {
   rankRefreshSec: number;
   now?: () => number;
   log?: (msg: string) => void;
+  /**
+   * Idle players to check for a game start every tick (spectator only), so the first game of a
+   * session is spotted within a minute, not up to 10-30 (bets skip games spotted late).
+   */
+  watchLive?: (nowMs: number) => PlayerRow[];
 }
 
 /**
@@ -120,6 +126,7 @@ export class Tracker {
     const detected = new Set<string>();
     this.newLive = [];
     this.ensureFivesBaseline();
+    await this.watchIdle();
     for (const due of this.repo.duePlayers(this.now())) {
       let player = due;
       try {
@@ -143,7 +150,9 @@ export class Tracker {
       if (fresh) {
         const pending = this.repo.pendingMatches(player.puuid).length > 0;
         const activity = Math.max(fresh.last_game_at, fresh.created_at);
-        this.repo.setNextPoll(player.puuid, this.now() + pollIntervalMs(activity, this.now(), pending, this.repo.isAnchored(player.puuid)));
+        // in a game or just out of one: every tick (spectator is cheap; the match list stays gated)
+        const inGame = this.seenInGame.has(player.puuid);
+        this.repo.setNextPoll(player.puuid, this.now() + (inGame ? 0 : pollIntervalMs(activity, this.now(), pending, this.repo.isAnchored(player.puuid))));
       }
     }
     games.sort((a, b) => (a.match.info.gameEndTimestamp ?? 0) - (b.match.info.gameEndTimestamp ?? 0));
@@ -197,6 +206,23 @@ export class Tracker {
   /** Spectator game id last seen per player, and games first seen this tick. */
   private readonly liveGameOf = new Map<string, number>();
   private newLive: LiveSeen[] = [];
+
+  /** Last idle-watch spectator check per player (round robin when there are more than WATCH_MAX). */
+  private readonly watchedAt = new Map<string, number>();
+
+  /** Idle watched players found in a new game are made due now, so this tick's poll picks the game up. */
+  private async watchIdle(): Promise<void> {
+    if (!this.opts.watchLive) return;
+    const now = this.now();
+    const players = this.opts.watchLive(now)
+      .sort((a, b) => (this.watchedAt.get(a.puuid) ?? 0) - (this.watchedAt.get(b.puuid) ?? 0))
+      .slice(0, WATCH_MAX);
+    for (const p of players) {
+      this.watchedAt.set(p.puuid, now);
+      const live = await this.riot.getActiveGame(p.platform, p.puuid).catch(() => undefined);
+      if (live && this.liveGameOf.get(p.puuid) !== live.gameId) this.repo.setNextPoll(p.puuid, now);
+    }
+  }
 
   /** Last time spectator-v5 showed each player in a game. */
   private readonly seenInGame = new Map<string, number>();
