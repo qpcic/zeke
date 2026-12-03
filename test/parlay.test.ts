@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parlayOdds } from '../src/core/bets.ts';
+import { decodeLegs, encodeLegs, parlayOdds } from '../src/core/bets.ts';
 import { fakePoster, setup } from './helpers.ts';
 
 const MIN = 60_000;
@@ -47,7 +47,15 @@ test('parlays: one game, menu, checks, all picks must hit, ticks on the post, hi
   const menu = (round.reply.components![2] as any).components[0];
   assert.equal(menu.custom_id, `bet:parlay:${id}`);
   assert.equal(menu.min_values, 2);
-  assert.equal(menu.max_values, 5);
+  assert.equal(menu.max_values, menu.options.length, 'no limit on picks');
+  // every pick at once still fits Discord's 100-character modal id
+  const markets = service.bets.roundMarkets(id);
+  const everything = menu.options.map((o: any) => o.value).filter((v: string) => !v.endsWith(':loss') && !v.endsWith(':under') && !v.endsWith(':no'));
+  const code = encodeLegs(markets, everything);
+  assert.ok(`bet:qm:${id}:${code}`.length <= 100);
+  assert.equal(decodeLegs(markets, code), everything.join(','));
+  const big = service.bets.parlayInfo(id, everything);
+  assert.equal(big.labels.length, everything.length);
   assert.ok(menu.options.some((o: any) => o.value === 'main:win'));
 
   assert.throws(() => service.bets.parlayInfo(id, ['main:win']), /at least 2/);
