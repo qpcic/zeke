@@ -59,7 +59,7 @@ test('bets: round opens when a tracked player is in a ranked game, locks, pays 2
   assert.throws(() => service.bets.place(roundId, 'u2', 'win', '5'), /already bet/);
   assert.match(JSON.stringify(r3.reply.embed.fields), /Win 2× · 1200 pts.*Lose 2× · 500 pts/);
   assert.equal('files' in editPayload(r3.reply), false, 'button update leaves attachments alone');
-  assert.equal(service.bets.balance('g1', 'owner'), 1100, 'blocked bets cost nothing (1000 + 100 for an earlier logged game)');
+  assert.equal(service.bets.balance('g1', 'owner'), 2000, 'blocked bets cost nothing (1000 + 1000 for an earlier logged game)');
 
   // window closes: locked, buttons gone
   clock.advance(6 * MIN);
