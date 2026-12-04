@@ -330,6 +330,20 @@ export class Repo {
     return { games: Number(r.games), net: Number(r.net), best: Number(r.best) };
   }
 
+  /**
+   * How many different people bet on a player's game (any server): bets, props or parlays on a
+   * post for that game where the player is the focus or one of the tracked players on their team.
+   */
+  bettorsOn(matchId: string, puuid: string): number {
+    const r = this.db.prepare(`
+      SELECT COUNT(DISTINCT x.user_id) AS n FROM (
+        SELECT user_id, round_id FROM bets UNION SELECT user_id, round_id FROM bet_props
+      ) x JOIN bet_rounds r ON r.id = x.round_id
+      WHERE r.match_id = ? AND (r.puuid = ? OR EXISTS (SELECT 1 FROM json_each(r.players) j WHERE json_extract(j.value, '$.puuid') = ?))
+    `).get(matchId, puuid, puuid) as { n: number };
+    return Number(r.n);
+  }
+
   /** Pay a user for playing a logged game, once per game. False if they already got it. */
   rewardGame(matchId: string, userId: string, points: number, start: number, at: number): boolean {
     this.db.exec('BEGIN IMMEDIATE');

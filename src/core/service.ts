@@ -31,7 +31,7 @@ import type { AssetSource, StaticData } from '../assets/ddragon.ts';
 import { championName } from '../assets/ddragon.ts';
 import { performances } from './performance.ts';
 import { renderScoreboard } from '../render/image/scoreboard.ts';
-import { Bets, GAME_REWARD, START_POINTS } from './bets.ts';
+import { Bets, BETTOR_BONUS, GAME_REWARD, START_POINTS } from './bets.ts';
 import { Casino } from './casino.ts';
 import { assignRoles, LIVE_ROLES, roleCounts, type RoleCounts } from './liveRoles.ts';
 import { InhouseAdmin } from './inhouseAdmin.ts';
@@ -1934,8 +1934,10 @@ export class Service {
     for (const g of games) {
       // a logged game (tracked in a server, not a remake) pays the linked Discord users, once per game
       if (!g.remake && this.repo.guildsTracking(g.player.puuid).length) {
+        // 1000 for playing, +250 for every person who bet on the game
+        const points = GAME_REWARD + BETTOR_BONUS * this.repo.bettorsOn(g.match.metadata.matchId, g.player.puuid);
         for (const u of this.repo.usersLinkedTo(g.player.puuid)) {
-          this.repo.rewardGame(g.match.metadata.matchId, u, GAME_REWARD, START_POINTS, this.now());
+          this.repo.rewardGame(g.match.metadata.matchId, u, points, START_POINTS, this.now());
         }
       }
       const guilds = this.repo.guildsTracking(g.player.puuid);

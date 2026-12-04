@@ -21,8 +21,10 @@ export const START_POINTS = 1000;
 export const BET_WINDOW_MS = 4 * 60_000;
 export const BAILOUT_BELOW = 10;
 export const BAILOUT_TO = 100;
-/** Points for each logged game you play (to every Discord user linked to the account). */
-export const GAME_REWARD = 100;
+/** Points for each logged game you play (to every Discord user linked to the account)... */
+export const GAME_REWARD = 1000;
+/** ...plus this much for each person who bet on that game. */
+export const BETTOR_BONUS = 250;
 /** After a bailout you can't /pay for this long. */
 export const PAY_BAILOUT_LOCK_MS = 24 * 3_600_000;
 /** Old rounds (before odds) and even matchups. */
@@ -742,7 +744,7 @@ export class Bets {
             value: [
               `Points aren't real. Everyone starts with **${START_POINTS}**, and they're the same in every server with Zeke.`,
               `Broke? Your next bet tops you up to **${BAILOUT_TO}**.`,
-              `Every game of yours Zeke logs gives you **+${GAME_REWARD}** (link your account with \`/link\`).`,
+              `Every game of yours Zeke logs gives you **+${GAME_REWARD}**, plus **+${BETTOR_BONUS}** for each person who bet on it (link your account with \`/link\`).`,
             ].join('\n'),
             inline: false,
           },
