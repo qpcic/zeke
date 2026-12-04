@@ -15,7 +15,7 @@ test('slots: line wins, wilds, recipe, scatters', () => {
   const mid = s.wins.find((w) => w.line === 0)!;
   assert.equal(mid.key, 'BF');
   assert.equal(mid.count, 4);
-  assert.equal(mid.pay, 70);
+  assert.equal(mid.pay, 50);
   // the recipe on the top row: B. F. → Pickaxe → Cloak
   s = evaluate(g('BF PX CL LS ZH', 'LS CL ZH IE PX', 'ZH LS IE PX CL'));
   const rec = s.wins.find((w) => w.line === 1)!;
@@ -30,10 +30,10 @@ test('slots: line wins, wilds, recipe, scatters', () => {
   assert.equal(s.scatters, 3);
   // 5 Rabadon's on the bottom row
   s = evaluate(g(FILL, 'PX LS CL IE ZH', 'RB RB RB RB RB'));
-  assert.equal(s.wins.find((w) => w.line === 2)!.pay, 3000);
-  // 5 Golden Spatulas: 25,000 line bets = 2,500× the bet
+  assert.equal(s.wins.find((w) => w.line === 2)!.pay, 2000);
+  // 5 Golden Spatulas: 17,500 line bets = 1,750× the bet
   s = evaluate(g(FILL, 'GS GS GS GS GS', 'PX LS CL IE ZH'));
-  assert.equal(s.wins.find((w) => w.line === 0)!.pay, 25_000);
+  assert.equal(s.wins.find((w) => w.line === 0)!.pay, 17_500);
 });
 
 test('slots: free spins and payback over many spins (seeded)', () => {
@@ -54,6 +54,6 @@ test('slots: free spins and payback over many spins (seeded)', () => {
     if (r.free.spins) fs++;
   }
   const rtp = back / paid;
-  assert.ok(rtp > 0.8 && rtp < 1.1, `rtp ${rtp}`); // big prizes make short runs swing
-  assert.ok(fs > N / 110 && fs < N / 55, `free spins ${fs}`);
+  assert.ok(rtp > 1.5 && rtp < 3.5, `rtp ${rtp}`); // 5× free spins: well over 100%; big prizes make short runs swing
+  assert.ok(fs > N / 75 && fs < N / 35, `free spins ${fs}`);
 });
