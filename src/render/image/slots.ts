@@ -24,7 +24,13 @@ function itemIcon(id: number, assets: AssetSource | null): Promise<Image | null>
   return icons.get(id)!;
 }
 
-export async function renderSlots(spin: SpinResult, banner: { text: string; mood: 'jackpot' | 'free' | 'win' | 'lose' } | null, assets: AssetSource | null): Promise<Buffer> {
+export async function renderSlots(
+  spin: SpinResult,
+  banner: { text: string; mood: 'jackpot' | 'free' | 'win' | 'lose' } | null,
+  assets: AssetSource | null,
+  /** Gambler's Blade: squares locked to Guardian Angels (boosted spins), or the Blade itself to frame */
+  extra: { locked?: [number, number][]; blade?: boolean } = {},
+): Promise<Buffer> {
   ensureFonts();
   const keys = [...new Set(spin.grid.flat())] as SymKey[];
   const imgs = new Map<SymKey, Image | null>(await Promise.all(keys.map(async (k) => [k, await itemIcon(SYM[k].id, assets)] as const)));
@@ -88,6 +94,8 @@ export async function renderSlots(spin: SpinResult, banner: { text: string; mood
         ctx.textAlign = 'left';
       }
       const hit = won.has(id), sc = scatter.has(id);
+      const locked = extra.locked?.some(([r, w]) => r === reel && w === row) ?? false;
+      const blade = extra.blade && k === 'GB';
       if (SYM[k].prismatic) {
         // Arena prismatic items: a rainbow ring
         const g = ctx.createLinearGradient(x, y, x + CELL, y + CELL);
@@ -97,20 +105,21 @@ export async function renderSlots(spin: SpinResult, banner: { text: string; mood
         ctx.strokeStyle = g;
         ctx.stroke();
       }
-      if (anything && !hit && !sc) {
+      if ((anything || extra.blade) && !hit && !sc && !blade && !locked) {
         ctx.fillStyle = 'rgba(22,23,26,0.55)';
         rounded(ctx, x, y, CELL, CELL, 12);
         ctx.fill();
       }
       rounded(ctx, x, y, CELL, CELL, 12);
-      ctx.lineWidth = hit || sc ? 4 : 2;
-      ctx.strokeStyle = sc ? C.purple : hit ? C.gold : '#2c2e35';
+      ctx.lineWidth = hit || sc || blade || locked ? 4 : 2;
+      ctx.strokeStyle = blade ? C.purple : sc ? C.purple : hit ? C.gold : locked ? '#c0c6d0' : '#2c2e35';
       ctx.stroke();
     }
   }
 
   // winning paylines on top
   for (const w of spin.wins) {
+    if (w.count < 3) continue; // 2-of-a-kind wins are framed, not drawn (they're on most spins)
     const rows = LINES[w.line]!;
     ctx.strokeStyle = LINE_COLORS[w.line % LINE_COLORS.length]!;
     ctx.lineWidth = 4;

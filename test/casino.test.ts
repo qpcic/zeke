@@ -21,7 +21,8 @@ function gridRng(...rows: string[]) {
   let i = 0;
   return () => vals[i++ % vals.length]!;
 }
-const LOSE = ['LS PX CL ZH IE', 'CL ZH IE LS PX', 'ZH IE LS PX CL'];
+// reels 1 and 2 share no item on any payline and there's no Mejai's: nothing pays
+const LOSE = ['LS DG PX IE BF', 'CL SP IE LS PX', 'ZH AT LS PX CL'];
 import { runCommand } from '../src/discord/actions.ts';
 import { parsePrefix } from '../src/discord/prefix.ts';
 import { fakePoster, setup } from './helpers.ts';
@@ -200,4 +201,31 @@ test('$casino: the server\'s biggest slots win is the panel picture; $admin casi
   assert.equal(casino.pot(), 10_000);
   assert.match(casino.statsReply().embed.description!, /Nobody has played yet/);
   assert.equal((await casino.lobby('u1', '$', 'g1')).files.length, 0);
+});
+
+test("$casino: Gambler's Blade gives 5 free spins at that bet, then it's back to paying", async () => {
+  const { service } = setup();
+  const casino = service.casino;
+  // reel 1 top is the Blade, everything else Long Sword: that spin pays nothing
+  service.casinoRng = gridRng('GB LS LS LS LS', 'LS LS LS LS LS', 'LS LS LS LS LS');
+  const hit = await casino.spin('g1', 'c1', 'u1', '200');
+  assert.match(hit.embed.description!, /GAMBLER'S BLADE/);
+  assert.match(hit.embed.description!, /next \*\*5 spins are free\*\* at 200/);
+  assert.equal(casino.balance('u1'), 800, 'the bet is gone, nothing paid');
+  assert.deepEqual(casino.blade('u1'), { bet: 200, left: 5 });
+  assert.equal((hit.components![0] as any).components[0].label, '🗡️ Free spin · 5 left');
+  // the 5 free spins: no cost, paid at 200 whatever amount is asked for; a losing grid stays losing
+  service.casinoRng = gridRng(...LOSE);
+  for (let i = 4; i >= 0; i--) {
+    const r = await casino.spin('g1', 'c1', 'u1', '50000');
+    assert.match(r.embed.description!, /free spin at \*\*200\*\*/);
+    assert.match(r.embed.description!, i ? new RegExp(`\\*\\*${i}\\*\\* left`) : /that was the last one/);
+  }
+  assert.equal(casino.blade('u1'), null);
+  assert.ok(casino.balance('u1') >= 800, 'free spins never cost anything');
+  // back to normal: a losing 100 spin costs 100
+  const before = casino.balance('u1');
+  const normal = await casino.spin('g1', 'c1', 'u1', '100');
+  assert.equal(casino.balance('u1'), before - 100);
+  assert.match(normal.embed.description!, /<@u1> bet \*\*100\*\*/);
 });

@@ -2,28 +2,33 @@
  * $casino slots: 5 reels × 3 rows of League items, 10 paylines.
  *
  * - Line wins: 3, 4 or 5 of the same item from the leftmost reel along a payline (pays × line bet;
- *   the line bet is a tenth of the total bet).
+ *   the line bet is a tenth of the total bet). 2 of a kind from reel 1 pays a small slice (TWO_PAY),
+ *   and 2 Mejai's anywhere pay a little too: lots of small wins.
  * - Wild: Guardian Angel (reels 2–4) stands in for any item.
  * - Recipe: B. F. Sword → Pickaxe → Cloak of Agility on reels 1–3 of a line builds an
  *   Infinity Edge (at most one Guardian Angel filling in).
  * - Scatter: 3 / 4 / 5+ Mejai's anywhere → 10 / 15 / 25 free spins, every win ×2; 3+ Mejai's
  *   during free spins add FREE_RETRIGGER more (a fixed number, so rounds can't snowball).
+ * - Gambler's Blade (Arena prismatic, as rare as the Crown, one per grid): that spin pays nothing,
+ *   then the next 5 spins are free at that bet with the middle row of reels 3–5 locked to Guardian
+ *   Angels.
  * - Twilight's Edge (Arena prismatic, reels 2–4): its whole reel turns wild and that spin's wins
  *   are doubled (two Edges ×4, three ×8).
  * - Jackpot: 5+ Mejai's on the paid spin (not free spins) wins the shared pot (every spin in every
  *   server adds 10% of its bet).
  *
- * 26 items, from components (Long Sword, Dagger…) through legendaries (Thornmail … Rabadon's) to
+ * 19 items, from components (Long Sword, Dagger…) through legendaries (Black Cleaver … Rabadon's) to
  * Arena prismatics; Demon King's Crown is the rarest item and the top prize (5 on a line: 2,500× the
  * bet).
- * Tight: ~17% back on average (Guardian Angel lands on ~4.4% of the squares on reels 2–4, so lines are
- * rare). Some win on ~9% of spins, more than the bet on ~3%, Twilight's Edge one in ~39, free spins
- * about one spin in 178, 100×+ one in ~8,000, the jackpot one in ~50,000 (simulated, 1M spins).
+ * Gambler's Blade lands about one spin in 31 (Crown rarity per square, at most one a grid); its 5
+ * boosted spins are worth ~21× the bet. All in: ~152% back on average (Blade ~68%, everything else
+ * ~84%). Some win on ~55% of spins (mostly small), Twilight's Edge one in ~38, free spins one in
+ * ~172, the jackpot one in ~25,000 (simulated, 1.2M spins).
  */
 
 export type SymKey =
-  | 'LS' | 'RC' | 'AT' | 'PX' | 'CL' | 'DG' | 'CA' | 'SP' | 'BW' | 'RV' | 'BF' | 'NR'
-  | 'ZH' | 'IE' | 'RB' | 'BC' | 'NT' | 'HS' | 'DD' | 'TM'
+  | 'LS' | 'AT' | 'PX' | 'CL' | 'DG' | 'SP' | 'BF' | 'NR'
+  | 'ZH' | 'IE' | 'RB' | 'BC' | 'DD'
   | 'DH' | 'HH' | 'OB' | 'GB' | 'GS' | 'DK'
   | 'W' | 'SC' | 'TE';
 export interface SlotSymbol { key: SymKey; id: number; name: string; short: string; weight: number; pays?: [number, number, number]; prismatic?: boolean }
@@ -32,37 +37,32 @@ export interface SlotSymbol { key: SymKey; id: number; name: string; short: stri
 export const SYMBOLS: SlotSymbol[] = [
   // components
   { key: 'LS', id: 1036, name: 'Long Sword', short: 'Long Sword', weight: 14, pays: [3, 10, 25] },
-  { key: 'RC', id: 1028, name: 'Ruby Crystal', short: 'Ruby Crystal', weight: 14, pays: [3, 10, 25] },
   { key: 'AT', id: 1052, name: 'Amplifying Tome', short: 'Amp Tome', weight: 13, pays: [3, 10, 25] },
   { key: 'DG', id: 1042, name: 'Dagger', short: 'Dagger', weight: 13, pays: [3, 10, 25] },
-  { key: 'CA', id: 1029, name: 'Cloth Armor', short: 'Cloth Armor', weight: 12, pays: [4, 12, 30] },
   { key: 'SP', id: 1027, name: 'Sapphire Crystal', short: 'Sapphire', weight: 12, pays: [4, 12, 30] },
   { key: 'PX', id: 1037, name: 'Pickaxe', short: 'Pickaxe', weight: 12, pays: [4, 12, 30] },
   { key: 'CL', id: 1018, name: 'Cloak of Agility', short: 'Cloak', weight: 11, pays: [5, 15, 40] },
-  { key: 'BW', id: 1026, name: 'Blasting Wand', short: 'Blasting Wand', weight: 10, pays: [5, 15, 40] },
-  { key: 'RV', id: 1043, name: 'Recurve Bow', short: 'Recurve Bow', weight: 10, pays: [5, 15, 40] },
   { key: 'BF', id: 1038, name: 'B. F. Sword', short: 'B. F. Sword', weight: 8, pays: [10, 30, 100] },
   { key: 'NR', id: 1058, name: 'Needlessly Large Rod', short: 'Large Rod', weight: 7, pays: [12, 40, 120] },
   // legendaries
-  { key: 'TM', id: 3075, name: 'Thornmail', short: 'Thornmail', weight: 5, pays: [20, 60, 250] },
-  { key: 'HS', id: 3084, name: 'Heartsteel', short: 'Heartsteel', weight: 5, pays: [20, 60, 250] },
   { key: 'BC', id: 3071, name: 'Black Cleaver', short: 'Black Cleaver', weight: 4.5, pays: [25, 90, 350] },
-  { key: 'NT', id: 3115, name: "Nashor's Tooth", short: "Nashor's Tooth", weight: 4.5, pays: [25, 90, 350] },
   { key: 'ZH', id: 3157, name: "Zhonya's Hourglass", short: "Zhonya's", weight: 4, pays: [30, 120, 500] },
   { key: 'DD', id: 6333, name: "Death's Dance", short: "Death's Dance", weight: 4, pays: [30, 120, 500] },
   { key: 'IE', id: 3031, name: 'Infinity Edge', short: 'Infinity Edge', weight: 3, pays: [40, 180, 600] },
   { key: 'RB', id: 3089, name: "Rabadon's Deathcap", short: "Rabadon's", weight: 2.5, pays: [60, 300, 1200] },
   // Arena prismatics, rarest last: Demon King's Crown is the rarest item and the top prize
-  { key: 'DH', id: 447106, name: 'Dragonheart', short: 'Dragonheart', weight: 1.4, pays: [120, 600, 2500], prismatic: true },
-  { key: 'HH', id: 447103, name: "Hemomancer's Helm", short: "Hemomancer's Helm", weight: 1.2, pays: [150, 750, 3000], prismatic: true },
-  { key: 'OB', id: 447111, name: "Overlord's Bloodmail", short: "Overlord's Bloodmail", weight: 1.2, pays: [150, 750, 3000], prismatic: true },
-  { key: 'GB', id: 447101, name: "Gambler's Blade", short: "Gambler's Blade", weight: 1, pays: [200, 900, 4000], prismatic: true },
-  { key: 'GS', id: 4403, name: 'The Golden Spatula', short: 'Golden Spatula', weight: 0.7, pays: [400, 2000, 10000], prismatic: true },
-  { key: 'DK', id: 443056, name: "Demon King's Crown", short: "Demon King's Crown", weight: 0.4, pays: [1000, 5000, 25000], prismatic: true },
-  { key: 'W', id: 3026, name: 'Guardian Angel', short: 'Guardian Angel', weight: 8.2 },
-  { key: 'SC', id: 3041, name: "Mejai's Soulstealer", short: "Mejai's", weight: 4.6 },
+  { key: 'DH', id: 447106, name: 'Dragonheart', short: 'Dragonheart', weight: 0.911, pays: [120, 600, 2500], prismatic: true },
+  { key: 'HH', id: 447103, name: "Hemomancer's Helm", short: "Hemomancer's Helm", weight: 0.781, pays: [150, 750, 3000], prismatic: true },
+  { key: 'OB', id: 447111, name: "Overlord's Bloodmail", short: "Overlord's Bloodmail", weight: 0.781, pays: [150, 750, 3000], prismatic: true },
+  // special (no line pays): at most one per grid; the spin it lands on pays nothing, the next
+  // BLADE_SPINS spins are free at that bet with BLADE_LOCK squares locked to Guardian Angels
+  { key: 'GB', id: 447101, name: "Gambler's Blade", short: "Gambler's Blade", weight: 0.26, prismatic: true },
+  { key: 'GS', id: 4403, name: 'The Golden Spatula', short: 'Golden Spatula', weight: 0.456, pays: [400, 2000, 10000], prismatic: true },
+  { key: 'DK', id: 443056, name: "Demon King's Crown", short: "Demon King's Crown", weight: 0.247, pays: [1000, 5000, 25000], prismatic: true },
+  { key: 'W', id: 3026, name: 'Guardian Angel', short: 'Guardian Angel', weight: 5.34 },
+  { key: 'SC', id: 3041, name: "Mejai's Soulstealer", short: "Mejai's", weight: 2.99 },
   // special: lands on reels 2–4; its whole reel turns wild and every win that spin is ×2 (×4 with two…)
-  { key: 'TE', id: 447121, name: "Twilight's Edge", short: "Twilight's Edge", weight: 0.55, prismatic: true },
+  { key: 'TE', id: 447121, name: "Twilight's Edge", short: "Twilight's Edge", weight: 0.36, prismatic: true },
 ];
 export const SYM = Object.fromEntries(SYMBOLS.map((s) => [s.key, s])) as Record<SymKey, SlotSymbol>;
 
@@ -79,6 +79,10 @@ const isWild = (k: SymKey) => k === 'W' || k === 'TE';
 export const TWILIGHT_MULT = 2;
 export const RECIPE: SymKey[] = ['BF', 'PX', 'CL'];
 export const RECIPE_PAY = 20;
+/** 2 of a kind from reel 1 pays this share of the item's 3-of-a-kind prize (0: off). */
+export const TWO_PAY = 0.37;
+/** Mejai's anywhere that aren't enough for free spins still pay (line bets, by count). */
+export const SCATTER_PAYS: Record<number, number> = { 2: 2 };
 export const FREE_SPINS: Record<number, number> = { 3: 10, 4: 15, 5: 25 };
 export const FREE_MULT = 2;
 /** 3+ Mejai's during free spins add this many more (a fixed number, so rounds don't snowball). */
@@ -89,25 +93,41 @@ export const JACKPOT_SCATTERS = 5;
 export const POT_SHARE = 0.1;
 export const POT_SEED = 10_000;
 /** About how many spins a jackpot takes on average (simulated). */
-export const JACKPOT_EVERY = 50_000;
+export const JACKPOT_EVERY = 25_000;
 export const MIN_BET = 10;
 
 /** grid[reel][row] */
 export type Grid = SymKey[][];
 
-export function drawGrid(rng: () => number): Grid {
-  return Array.from({ length: REELS }, (_, reel) => {
+/** Gambler's Blade: free spins after it, and the squares locked to Guardian Angels for them (reel, row). */
+export const BLADE_SPINS = 5;
+export const BLADE_LOCK: [number, number][] = [[2, 1], [3, 1], [4, 1]]; // middle row of reels 3–5
+
+/**
+ * Draw a grid. `blade: false` leaves Gambler's Blade out (free spins, the Blade's own boosted spins);
+ * otherwise at most one lands. `locked` forces BLADE_LOCK to Guardian Angels.
+ */
+export function drawGrid(rng: () => number, opts: { blade?: boolean; locked?: boolean } = {}): Grid {
+  let blades = opts.blade === false ? 1 : 0; // one already "used" → no more
+  const grid = Array.from({ length: REELS }, (_, reel) => {
     const pool = SYMBOLS.filter((s) => (s.key !== 'W' && s.key !== 'TE') || wildReel(reel));
-    const total = pool.reduce((n, s) => n + s.weight, 0);
-    return Array.from({ length: ROWS }, () => {
+    const pick = (p: SlotSymbol[]): SymKey => {
+      const total = p.reduce((n, s) => n + s.weight, 0);
       let x = rng() * total;
-      for (const s of pool) {
+      for (const s of p) {
         x -= s.weight;
         if (x < 0) return s.key;
       }
-      return pool[pool.length - 1]!.key;
+      return p[p.length - 1]!.key;
+    };
+    return Array.from({ length: ROWS }, () => {
+      let k = pick(pool);
+      if (k === 'GB' && blades++ > 0) k = pick(pool.filter((s) => s.key !== 'GB'));
+      return k;
     });
   });
+  if (opts.locked) for (const [reel, row] of BLADE_LOCK) grid[reel]![row] = 'W';
+  return grid;
 }
 
 export interface LineWin { line: number; key: SymKey | 'recipe'; count: number; pay: number; cells: [number, number][] }
@@ -116,6 +136,8 @@ export interface SpinResult {
   grid: Grid; wins: LineWin[]; pay: number; scatters: number; scatterCells: [number, number][];
   /** Reels a Twilight's Edge turned wild, and the multiplier they give (1 without). */
   twilight: number[]; mult: number;
+  /** What the Mejai's alone paid (line bets), e.g. a pair of them. */
+  scatterPay: number;
 }
 
 /** Everything a grid pays, in line bets (before the free-spin multiplier). */
@@ -128,16 +150,24 @@ export function evaluate(drawn: Grid): SpinResult {
   LINES.forEach((rows, li) => {
     const cells = rows.map((row, reel) => grid[reel]![row]!);
     // line win: the first non-wild item, then everything matching (or wild) from reel 1
-    const first = cells.find((c) => !isWild(c));
-    let lineWin: LineWin | null = null;
-    if (first && first !== 'SC') {
+    const run = (cs: SymKey[], reels: number[]): LineWin | null => {
+      const first = cs.find((c) => !isWild(c));
+      if (!first || !SYM[first].pays) return null;
       let n = 0;
-      for (const c of cells) {
+      for (const c of cs) {
         if (c === first || isWild(c)) n++;
         else break;
       }
-      if (n >= 3) lineWin = { line: li, key: first, count: n, pay: SYM[first].pays![n - 3]!, cells: rows.slice(0, n).map((r, reel) => [reel, r]) };
-    } else if (!first) {
+      if (n === 2 && TWO_PAY > 0) {
+        // a short win: 2 of a kind from reel 1 pays a slice of the 3-of-a-kind prize
+        const pay = Math.round(SYM[first].pays![0]! * TWO_PAY * 100) / 100;
+        return { line: li, key: first, count: 2, pay, cells: reels.slice(0, 2).map((reel) => [reel, rows[reel]!]) };
+      }
+      return n >= 3 ? { line: li, key: first, count: n, pay: SYM[first].pays![n - 3]!, cells: reels.slice(0, n).map((reel) => [reel, rows[reel]!]) } : null;
+    };
+    const first = cells.find((c) => !isWild(c));
+    let lineWin: LineWin | null = run(cells, [0, 1, 2, 3, 4]);
+    if (!lineWin && !first && !cells.some((c) => c === 'SC' || c === 'GB')) {
       // five Guardian Angels can't happen (wilds are on reels 2–4 only), but be safe
       lineWin = { line: li, key: 'RB', count: 5, pay: SYM.RB.pays![2], cells: rows.map((r, reel) => [reel, r]) };
     }
@@ -150,7 +180,8 @@ export function evaluate(drawn: Grid): SpinResult {
   });
   const scatterCells: [number, number][] = [];
   grid.forEach((col, reel) => col.forEach((k, row) => { if (k === 'SC') scatterCells.push([reel, row]); }));
-  return { grid, wins, pay: wins.reduce((n, w) => n + w.pay, 0), scatters: scatterCells.length, scatterCells, twilight, mult };
+  const scatterPay = (SCATTER_PAYS[scatterCells.length] ?? 0) * mult;
+  return { grid, wins, pay: wins.reduce((n, w) => n + w.pay, 0) + scatterPay, scatterPay, scatters: scatterCells.length, scatterCells, twilight, mult };
 }
 
 export interface PlayResult {
@@ -160,25 +191,29 @@ export interface PlayResult {
   jackpot: boolean;
   /** Line bets won in total (base + free). */
   pay: number;
+  /** A Gambler's Blade landed: this spin pays nothing and the next BLADE_SPINS are boosted. */
+  blade: boolean;
 }
 
 /** A paid spin and any free spins it triggers. */
-export function play(rng: () => number): PlayResult {
-  const base = evaluate(drawGrid(rng));
-  // only the paid spin (the grid the post shows) can win the jackpot; free spins can't
-  const jackpot = base.scatters >= JACKPOT_SCATTERS;
-  let left = base.scatters >= 3 ? FREE_SPINS[Math.min(base.scatters, 5)]! : 0;
+export function play(rng: () => number, opts: { boosted?: boolean } = {}): PlayResult {
+  const base = evaluate(drawGrid(rng, opts.boosted ? { blade: false, locked: true } : {}));
   const free = { spins: 0, pay: 0, best: null as SpinResult | null, bestPay: 0 };
+  // Gambler's Blade: this spin pays nothing (no lines, free spins or jackpot); the boost comes next
+  if (base.grid.some((col) => col.includes('GB'))) return { base, free, jackpot: false, pay: 0, blade: true };
+  // only a paid spin (the grid the post shows) can win the jackpot; free and boosted spins can't
+  const jackpot = !opts.boosted && base.scatters >= JACKPOT_SCATTERS;
+  let left = base.scatters >= 3 ? FREE_SPINS[Math.min(base.scatters, 5)]! : 0;
   while (left > 0 && free.spins < FREE_MAX) {
     left--;
     free.spins++;
-    const s = evaluate(drawGrid(rng));
+    const s = evaluate(drawGrid(rng, { blade: false }));
     const p = s.pay * FREE_MULT;
     free.pay += p;
     if (p > free.bestPay) { free.bestPay = p; free.best = s; }
     if (s.scatters >= 3) left += FREE_RETRIGGER;
   }
-  return { base, free, jackpot, pay: base.pay + free.pay };
+  return { base, free, jackpot, pay: base.pay + free.pay, blade: false };
 }
 
 export const lineName = (w: LineWin) => (w.key === 'recipe' ? 'Infinity Edge recipe' : `${SYM[w.key].short} ×${w.count}`);
