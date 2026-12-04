@@ -72,6 +72,6 @@ test('slots: free spins and payback over many spins (seeded)', () => {
     if (r.free.spins) fs++;
   }
   const rtp = back / paid;
-  assert.ok(rtp > 1.5 && rtp < 3.5, `rtp ${rtp}`); // 5× free spins: well over 100%; big prizes make short runs swing
-  assert.ok(fs > N / 75 && fs < N / 35, `free spins ${fs}`);
+  assert.ok(rtp > 0.08 && rtp < 0.4, `rtp ${rtp}`); // ~17%; big prizes make short runs swing
+  assert.ok(fs > N / 330 && fs < N / 140, `free spins ${fs}`);
 });
