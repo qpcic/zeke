@@ -352,6 +352,45 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (match_id, user_id)
   );
   `,
+  /* 27 */ `-- foreign_keys=off
+  -- a bet post for every tracked player in a game (was one per game per server): the unique key
+  -- becomes (server, match, player). SQLite can't drop a UNIQUE, so the table is rebuilt (bets and
+  -- props point at it by name and keep their rows: foreign keys are off for this step)
+  CREATE TABLE bet_rounds_new (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id   TEXT NOT NULL,
+    match_id   TEXT NOT NULL,
+    puuid      TEXT NOT NULL,
+    team_id    INTEGER NOT NULL,
+    queue_id   INTEGER NOT NULL,
+    players    TEXT NOT NULL,
+    opponents  TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    message_id TEXT,
+    opened_at  INTEGER NOT NULL,
+    closes_at  INTEGER NOT NULL,
+    status     TEXT NOT NULL DEFAULT 'open',
+    result     TEXT,
+    has_draft  INTEGER NOT NULL DEFAULT 0,
+    participants TEXT NOT NULL DEFAULT '[]',
+    history    TEXT,
+    win_odds   REAL NOT NULL DEFAULT 2,
+    loss_odds  REAL NOT NULL DEFAULT 2,
+    markets    TEXT NOT NULL DEFAULT '[]',
+    outcome    TEXT,
+    matchup    TEXT,
+    UNIQUE (guild_id, match_id, puuid)
+  );
+  INSERT INTO bet_rounds_new (id, guild_id, match_id, puuid, team_id, queue_id, players, opponents, channel_id, message_id,
+    opened_at, closes_at, status, result, has_draft, participants, history, win_odds, loss_odds, markets, outcome, matchup)
+  SELECT id, guild_id, match_id, puuid, team_id, queue_id, players, opponents, channel_id, message_id,
+    opened_at, closes_at, status, result, has_draft, participants, history, win_odds, loss_odds, markets, outcome, matchup
+  FROM bet_rounds;
+  DROP TABLE bet_rounds;
+  ALTER TABLE bet_rounds_new RENAME TO bet_rounds;
+  CREATE INDEX bet_rounds_status ON bet_rounds(status);
+  CREATE INDEX bet_rounds_match ON bet_rounds(match_id);
+  `,
 ];
 
 export type DB = DatabaseSync;
@@ -370,14 +409,24 @@ export function openDb(path: string): DB {
 function migrate(db: DB): void {
   const row = db.prepare('PRAGMA user_version').get() as { user_version: number };
   for (let v = row.user_version; v < MIGRATIONS.length; v++) {
+    // a table rebuild (drop + rename) runs with foreign keys off, or dropping the old table would
+    // cascade-delete the rows pointing at it; checked before committing (SQLite's documented way)
+    const noFk = MIGRATIONS[v]!.startsWith('-- foreign_keys=off');
+    if (noFk) db.exec('PRAGMA foreign_keys = OFF');
     db.exec('BEGIN');
     try {
       db.exec(MIGRATIONS[v]!);
+      if (noFk) {
+        const bad = db.prepare('PRAGMA foreign_key_check').all();
+        if (bad.length) throw new Error(`migration ${v + 1}: ${bad.length} broken foreign keys`);
+      }
       db.exec(`PRAGMA user_version = ${v + 1}`);
       db.exec('COMMIT');
     } catch (e) {
       db.exec('ROLLBACK');
       throw e;
+    } finally {
+      if (noFk) db.exec('PRAGMA foreign_keys = ON');
     }
   }
 }
