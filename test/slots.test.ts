@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BLADE_LOCK, drawGrid, evaluate, play, SYMBOLS, type Grid, type SymKey } from '../src/core/slots.ts';
+import { BLADE_LOCK, drawGrid, evaluate, fulminate, play, SYM, SYMBOLS, type Grid, type SymKey } from '../src/core/slots.ts';
 
 /** Build a grid from 3 row strings of 5 keys each, e.g. ['LS LS LS PX CL', ...]. */
 const g = (...rows: string[]): Grid => {
@@ -12,7 +12,9 @@ const FILL = 'LS PX CL ZH IE';
 test("slots: Demon King's Crown is the rarest item and the top prize", () => {
   const paying = SYMBOLS.filter((x) => x.pays);
   const crown = paying.find((x) => x.key === 'DK')!;
-  for (const x of SYMBOLS.filter((y) => y.key !== 'DK')) assert.ok(x.weight > crown.weight, `${x.key} is rarer than the Crown`);
+  // every other item is more common (Gambler's Blade is a special, not an item that pays: it's rarer)
+  for (const x of SYMBOLS.filter((y) => y.key !== 'DK' && y.key !== 'GB')) assert.ok(x.weight > crown.weight, `${x.key} is rarer than the Crown`);
+  assert.ok(SYM.GB.weight < crown.weight / 3, "Gambler's Blade is the rarest symbol");
   for (const x of paying.filter((y) => y.key !== 'DK')) assert.ok(x.pays![2] < crown.pays![2], `${x.key} pays more than the Crown`);
   assert.equal(paying.length, 18, "Gambler's Blade is special, it has no line pays");
 });
@@ -79,7 +81,7 @@ test('slots: free spins and payback over many spins (seeded)', () => {
     if (r.free.spins) fs++;
   }
   const rtp = back / paid;
-  assert.ok(rtp > 0.5 && rtp < 1.3, `rtp ${rtp}`); // ~84% without the Blade's free spins (~152% with); big prizes swing
+  assert.ok(rtp > 0.6 && rtp < 1.6, `rtp ${rtp}`); // ~106% without the Blade's free spins (~125% with); big prizes swing
   assert.ok(fs > N / 330 && fs < N / 140, `free spins ${fs}`);
 });
 
@@ -88,7 +90,7 @@ test("slots: Gambler's Blade lands at most once, pays nothing; boosted spins loc
   const total = pool.reduce((a, x) => a + x.weight, 0);
   let acc = 0;
   for (const x of pool) { if (x.key === 'GB') break; acc += x.weight; }
-  const gbVal = (acc + 0.2) / total;
+  const gbVal = (acc + SYM.GB.weight / 2) / total; // the middle of the Blade's slice
   // every draw lands on the Blade: only the first stays, the rest are drawn again without it
   const onlyBlade = drawGrid(() => gbVal);
   assert.equal(onlyBlade.flat().filter((x) => x === 'GB').length, 1);
@@ -103,4 +105,28 @@ test("slots: Gambler's Blade lands at most once, pays nothing; boosted spins loc
     assert.equal(b.blade, false);
     for (const [reel, row] of BLADE_LOCK) assert.equal(b.base.grid[reel]![row], 'W');
   }
+});
+
+test('slots: Fulmination strikes 3 paying squares into Guardian Angels, at most one per grid', () => {
+  const grid = g('FU LS PX SC CL', 'ZH IE TE AT DG', 'BF NR SP RB GB');
+  const before = grid.map((c) => [...c]);
+  let k = 0;
+  const struck = fulminate(grid, () => [0.1, 0.5, 0.9][k++ % 3]!);
+  assert.equal(struck.length, 3);
+  for (const [reel, row] of struck) {
+    assert.equal(grid[reel]![row], 'W');
+    assert.ok(SYM[before[reel]![row]!].pays, 'only squares with paying items get struck');
+  }
+  for (const key of ['FU', 'SC', 'TE', 'GB'] as const) assert.ok(grid.flat().includes(key), `${key} untouched`);
+  assert.deepEqual(evaluate(grid, struck).struck, struck);
+  // no Fulmination, no lightning
+  const plain = g('LS PX CL ZH IE', 'DG SP AT BF NR', 'RB CL PX LS DG');
+  assert.deepEqual(fulminate(plain, Math.random), []);
+  // every draw lands on Fulmination: only one stays
+  const pool = SYMBOLS.filter((x) => x.key !== 'W' && x.key !== 'TE');
+  const total = pool.reduce((a, x) => a + x.weight, 0);
+  let acc = 0;
+  for (const x of pool) { if (x.key === 'FU') break; acc += x.weight; }
+  const only = drawGrid(() => (acc + SYM.FU.weight / 2) / total);
+  assert.equal(only.flat().filter((x) => x === 'FU').length, 1);
 });

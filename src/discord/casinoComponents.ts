@@ -5,17 +5,17 @@ import type { CommandLogger } from './commandLog.ts';
 import { editPayload, payload } from './handlers.ts';
 
 /** The bet box for a game picked in the lobby. */
-export function casinoModal(game: 'bj' | 'sl', balance: number) {
+export function casinoModal(game: 'bj' | 'sl', balance: number, opts: { customId?: string; value?: number } = {}) {
   return {
     title: game === 'bj' ? '🃏 Blackjack' : '🎰 Slots',
-    custom_id: `${CASINO_PREFIX}m${game}`,
+    custom_id: opts.customId ?? `${CASINO_PREFIX}m${game}`,
     components: [{
       type: 1,
       components: [{
         type: 4, custom_id: 'amount', style: 1, required: true, max_length: 12,
         label: `Bet (you have ${balance.toLocaleString('en-US')})`.slice(0, 45),
         placeholder: '100, 1k, half or all',
-        value: String(Math.min(100, Math.max(1, balance))),
+        value: String(opts.value ?? Math.min(100, Math.max(1, balance))),
       }],
     }],
   };
@@ -39,6 +39,11 @@ export async function onCasinoComponent(service: Service, i: ButtonInteraction |
         const m = await i.fetchReply();
         casino.setMessage(id, i.channelId, m.id);
         audit(`blackjack ${amount}`);
+      } else if (kind === 'msu' && i.isFromMessage()) {
+        // "Change bet" on a slots result: spin at the new amount on the same message
+        await i.deferUpdate();
+        await i.editReply(editPayload(await casino.spin(i.guildId, i.channelId, i.user.id, amount)));
+        audit(`slots change bet ${amount}`);
       } else if (kind === 'msl') {
         await i.deferReply();
         const r = await casino.spin(i.guildId, i.channelId, i.user.id, amount);
@@ -50,6 +55,13 @@ export async function onCasinoComponent(service: Service, i: ButtonInteraction |
     // buttons
     if (kind === 'bj' || kind === 'sl') {
       await i.showModal(casinoModal(kind, casino.balance(i.user.id)));
+      return;
+    }
+    if (kind === 'chg') {
+      // only the player whose result it is; the box starts at their last bet
+      if (a !== i.user.id) throw new CasinoError('Open your own game with `$casino`.');
+      const balance = casino.balance(i.user.id);
+      await i.showModal(casinoModal('sl', balance, { customId: `${CASINO_PREFIX}msu`, value: Number(b) > 0 ? Math.max(1, Math.min(Number(b), balance)) : undefined }));
       return;
     }
     if (kind === 'stats') {
