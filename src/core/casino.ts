@@ -1,7 +1,7 @@
 import type { AssetSource } from '../assets/ddragon.ts';
 import type { CasinoRow, Repo } from '../db/repo.ts';
 import { renderSlots } from '../render/image/slots.ts';
-import { evaluate, REELS, ROWS, type Grid, FREE_MULT, FREE_SPINS, JACKPOT_EVERY, TWILIGHT_MULT, JACKPOT_SCATTERS, lineName, MIN_BET, play, POT_SEED, POT_SHARE, RECIPE_PAY, SYM, SYMBOLS } from './slots.ts';
+import { BLADE_LOCK, BLADE_SPINS, evaluate, REELS, ROWS, type Grid, FREE_MULT, FREE_SPINS, JACKPOT_EVERY, TWILIGHT_MULT, JACKPOT_SCATTERS, lineName, MIN_BET, play, POT_SEED, POT_SHARE, RECIPE_PAY, SYM, SYMBOLS } from './slots.ts';
 import { parseAmount, START_POINTS } from './bets.ts';
 import type { LogPoster, Reply } from './service.ts';
 
@@ -110,6 +110,7 @@ export class Casino {
               `5 reels, 10 lines; your bet is split over the lines (min ${MIN_BET}). 3, 4 or 5 of an item from the left pay (paytable below).`,
               `🛡️ **${SYM.W.short}** is wild (reels 2–4)`,
               `🌗 **${SYM.TE.short}** (rare, reels 2–4): its whole reel turns wild and that spin's wins are **×${TWILIGHT_MULT}**`,
+              `🗡️ **${SYM.GB.short}** (as rare as the Crown, one per spin): that spin pays nothing, then your next **${BLADE_SPINS} spins are free** at that bet with the middle row of reels 3–5 locked to Guardian Angels`,
               `🔨 **${SYM.BF.short} → ${SYM.PX.short} → ${SYM.CL.short}** on reels 1–3 of a line builds an **Infinity Edge**: ${RECIPE_PAY / 10}×`,
               `🎁 **${SYM.SC.short}** ×3 / ×4 / ×5 anywhere: ${FREE_SPINS[3]} / ${FREE_SPINS[4]} / ${FREE_SPINS[5]} free spins, wins ×${FREE_MULT}`,
               `💰 **${JACKPOT_SCATTERS}+ ${SYM.SC.short}** on your spin (not in free spins) wins the **jackpot pot** (every spin anywhere adds ${POT_SHARE * 100}%)`,
@@ -217,25 +218,47 @@ export class Casino {
   }
 
   /** One paid spin (plus any free spins): takes the bet, feeds the pot, pays out, renders the grid. */
+  /** Boosted spins a Gambler's Blade left this player: how many, at what bet. */
+  blade(userId: string): { bet: number; left: number } | null {
+    try {
+      const b = JSON.parse(this.repo.getKv(`blade:${userId}`) ?? 'null') as { bet: number; left: number } | null;
+      return b && b.left > 0 && b.bet > 0 ? b : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * One spin (plus any free spins). With Gambler's Blade spins waiting, the spin is one of those:
+   * free, at the Blade's bet, with the middle row of reels 3–5 locked to Guardian Angels.
+   * Otherwise it takes the bet, feeds the pot, pays out; a Blade landing pays nothing and sets up
+   * the boosted spins. Renders the grid.
+   */
   async spin(guildId: string | null, channelId: string | null, userId: string, amountInput: string): Promise<Reply> {
-    const bet = this.stake(userId, amountInput);
-    if (bet < MIN_BET) throw new CasinoError(`Slots need at least ${MIN_BET} points (the bet is split over 10 lines).`);
-    const r = play(this.rng);
-    // the pot grows by a share of every spin; a jackpot takes it and it starts again from the seed
+    const boost = this.blade(userId);
+    const bet = boost ? boost.bet : this.stake(userId, amountInput);
+    if (!boost && bet < MIN_BET) throw new CasinoError(`Slots need at least ${MIN_BET} points (the bet is split over 10 lines).`);
+    const r = play(this.rng, { boosted: !!boost });
+    // a paid spin feeds the pot; a jackpot takes it and it starts again from the seed
     const stored = Number(this.repo.getKv('slots_pot'));
-    const potBefore = (Number.isFinite(stored) && stored > 0 ? stored : POT_SEED) + bet * POT_SHARE;
+    const potBefore = (Number.isFinite(stored) && stored > 0 ? stored : POT_SEED) + (boost ? 0 : bet * POT_SHARE);
     const jackpot = r.jackpot ? Math.floor(potBefore) : 0;
     const payout = Math.floor((r.pay * bet) / 10) + jackpot;
     const id = this.repo.casinoStart({
-      kind: 'slots', guild_id: guildId, channel_id: channelId, user_id: userId, bet, payout,
-      state: JSON.stringify({ grid: r.base.grid, base: r.base.pay, free: r.free.spins, freePay: r.free.pay, jackpot }),
+      kind: 'slots', guild_id: guildId, channel_id: channelId, user_id: userId, bet: boost ? 0 : bet, payout,
+      state: JSON.stringify({ grid: r.base.grid, base: r.base.pay, free: r.free.spins, freePay: r.free.pay, jackpot, blade: r.blade, boosted: !!boost, bladeBet: boost ? bet : undefined }),
     }, START_POINTS, this.now());
     if (id === null) throw new CasinoError("You don't have that many points.");
     this.repo.setKv('slots_pot', String(r.jackpot ? POT_SEED : potBefore));
+    const left = boost ? boost.left - 1 : r.blade ? BLADE_SPINS : 0;
+    if (boost || r.blade) this.repo.setKv(`blade:${userId}`, JSON.stringify({ bet, left }));
 
     const fmt = (n: number) => n.toLocaleString('en-US');
     const pts = (lineBets: number) => Math.floor((lineBets * bet) / 10);
-    const net = payout - bet;
+    const net = payout - (boost ? 0 : bet);
+    const bladeLine = r.blade
+      ? `🗡️ **${SYM.GB.short}!** This spin pays nothing... but your next **${BLADE_SPINS} spins are free** at ${fmt(bet)}, with the middle row of reels 3–5 locked to **${SYM.W.short}s**.`
+      : boost ? `🗡️ Free ${SYM.GB.short} spin at ${fmt(bet)} · ${left ? `**${left}** left` : '**that was the last one**'}` : '';
     const freeLine = r.free.spins
       ? `🎁 **${r.base.scatters} ${SYM.SC.short}!** ${r.free.spins} free spins at ${FREE_MULT}×: won **${fmt(pts(r.free.pay))}**${r.free.bestPay ? ` (best spin ${fmt(pts(r.free.bestPay))})` : ''}`
       : '';
@@ -245,31 +268,38 @@ export class Casino {
       : '';
     const more = r.base.wins.length > 4 ? ` · ${r.base.wins.length - 4} more line${r.base.wins.length - 4 === 1 ? '' : 's'}` : '';
     const headline =
-      jackpot ? `💰 **JACKPOT! ${fmt(jackpot)} points!**`
+      r.blade ? '🗡️ **GAMBLER\'S BLADE**'
+      : boost && payout === 0 ? '❌ No win (free spin)'
+      : boost ? `✅ Won **${fmt(payout)}** (free spin)`
+      : jackpot ? `💰 **JACKPOT! ${fmt(jackpot)} points!**`
       : r.free.spins ? '🎁 **FREE SPINS!**'
       : net >= bet * 9 ? `💥 **BIG WIN: ${fmt(payout)}**`
       : payout > bet ? `✅ Won **${fmt(payout)}**`
       : payout > 0 ? `↩️ Won **${fmt(payout)}**`
       : `❌ No win: −${fmt(bet)}`;
     const banner =
-      jackpot ? { text: `JACKPOT · ${fmt(jackpot)}`, mood: 'jackpot' as const }
+      r.blade ? { text: `GAMBLER'S BLADE · ${BLADE_SPINS} FREE SPINS`, mood: 'free' as const }
+      : jackpot ? { text: `JACKPOT · ${fmt(jackpot)}`, mood: 'jackpot' as const }
       : r.free.spins ? { text: `${r.free.spins} FREE SPINS`, mood: 'free' as const }
       : net >= bet * 9 ? { text: `BIG WIN · ${Math.round(payout / bet)}×`, mood: 'win' as const }
       : r.base.twilight.length ? { text: `TWILIGHT'S EDGE · ×${r.base.mult}`, mood: 'free' as const }
       : null;
-    const png = await renderSlots(r.base, banner, this.assets).catch((e) => {
+    // a Blade spin pays nothing, so nothing is drawn as won; boosted spins show the locked squares
+    const shown = r.blade ? { ...r.base, wins: [], scatters: 0, twilight: [] } : r.base;
+    const png = await renderSlots(shown, banner, this.assets, { locked: boost ? BLADE_LOCK : [], blade: r.blade }).catch((e) => {
       this.log(`casino: slots image failed: ${(e as Error).message}`);
       return null;
     });
     return {
       embed: {
         title: '🎰 Slots',
-        color: jackpot ? 0xf5c542 : r.free.spins ? 0xb28dff : payout > bet ? 0x3fb950 : payout > 0 ? 0x8b949e : 0xf85149,
+        color: r.blade ? 0xb28dff : jackpot ? 0xf5c542 : r.free.spins ? 0xb28dff : payout > (boost ? 0 : bet) ? 0x3fb950 : payout > 0 ? 0x8b949e : 0xf85149,
         description: [
-          `<@${userId}> bet **${fmt(bet)}**: ${headline}`,
-          twilightLine,
-          lines.length ? `${lines.join('\n')}${more}` : '',
-          freeLine,
+          `<@${userId}> ${boost ? 'free spin at' : 'bet'} **${fmt(bet)}**: ${headline}`,
+          bladeLine,
+          r.blade ? '' : twilightLine,
+          r.blade ? '' : lines.length ? `${lines.join('\n')}${more}` : '',
+          r.blade ? '' : freeLine,
           jackpot || r.free.spins ? `Total won: **${fmt(payout)}**` : '',
           `-# ${fmt(this.balance(userId))} points left · jackpot pot ${fmt(this.pot())}`,
         ].filter(Boolean).join('\n'),
@@ -282,11 +312,14 @@ export class Casino {
   }
 
   private againRow(kind: 'sla' | 'bja', userId: string, bet: number, label: string) {
-    const can = this.balance(userId) >= bet;
+    // Gambler's Blade spins waiting: the button plays those (free)
+    const boost = kind === 'sla' ? this.blade(userId) : null;
+    const can = boost !== null || this.balance(userId) >= bet;
+    const text = boost ? `🗡️ Free spin · ${boost.left} left` : `${label} · ${bet.toLocaleString('en-US')}`;
     return {
       type: 1,
       components: [
-        { type: 2, style: kind === 'sla' ? 3 : 1, label: `${label} · ${bet.toLocaleString('en-US')}`, custom_id: `${CASINO_PREFIX}${kind}:${userId}:${bet}`, disabled: !can },
+        { type: 2, style: boost ? 1 : kind === 'sla' ? 3 : 1, label: text, custom_id: `${CASINO_PREFIX}${kind}:${userId}:${boost?.bet ?? bet}`, disabled: !can },
         { type: 2, style: 2, label: kind === 'sla' ? '🃏 Blackjack' : '🎰 Slots', custom_id: `${CASINO_PREFIX}${kind === 'sla' ? 'bj' : 'sl'}` },
       ],
     };

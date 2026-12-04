@@ -294,6 +294,7 @@ export class Repo {
       const open = this.db.prepare("SELECT user_id, bet FROM casino_games WHERE status = 'playing'").all() as { user_id: string; bet: number }[];
       for (const g of open) this.db.prepare('UPDATE wallets SET points = points + ? WHERE guild_id = ? AND user_id = ?').run(g.bet, GLOBAL_WALLET, g.user_id);
       const games = Number(this.db.prepare('DELETE FROM casino_games').run().changes);
+      this.db.prepare("DELETE FROM kv WHERE key LIKE 'blade:%'").run(); // Gambler's Blade spins waiting
       this.db.exec('COMMIT');
       return { games, refunded: open.length };
     } catch (e) {
