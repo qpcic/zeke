@@ -1,7 +1,7 @@
 import type { AssetSource } from '../assets/ddragon.ts';
 import type { CasinoRow, Repo } from '../db/repo.ts';
 import { renderSlots } from '../render/image/slots.ts';
-import { FREE_MULT, FREE_SPINS, JACKPOT_EVERY, JACKPOT_SCATTERS, lineName, MIN_BET, play, POT_SEED, POT_SHARE, RECIPE_PAY, SYM, SYMBOLS } from './slots.ts';
+import { FREE_MULT, FREE_SPINS, JACKPOT_EVERY, TWILIGHT_MULT, JACKPOT_SCATTERS, lineName, MIN_BET, play, POT_SEED, POT_SHARE, RECIPE_PAY, SYM, SYMBOLS } from './slots.ts';
 import { parseAmount, START_POINTS } from './bets.ts';
 import type { LogPoster, Reply } from './service.ts';
 
@@ -90,13 +90,19 @@ export class Casino {
           {
             name: `🎰 Slots · jackpot pot ${fmt(this.pot())}`,
             value: [
-              `5 reels, 10 lines; your bet is split over the lines (min ${MIN_BET}). 3, 4 or 5 of an item from the left pay:`,
-              SYMBOLS.filter((x) => x.pays).reverse().map((x) => `${x.prismatic ? '🌈 ' : ''}**${x.short}** ${x.pays!.map((n) => n / 10).join(' / ')}×`).join(' · '),
+              `5 reels, 10 lines; your bet is split over the lines (min ${MIN_BET}). 3, 4 or 5 of an item from the left pay (paytable below).`,
               `🛡️ **${SYM.W.short}** is wild (reels 2–4)`,
+              `🌗 **${SYM.TE.short}** (rare, reels 2–4): its whole reel turns wild and that spin's wins are **×${TWILIGHT_MULT}**`,
               `🔨 **${SYM.BF.short} → ${SYM.PX.short} → ${SYM.CL.short}** on reels 1–3 of a line builds an **Infinity Edge**: ${RECIPE_PAY / 10}×`,
               `🎁 **${SYM.SC.short}** ×3 / ×4 / ×5 anywhere: ${FREE_SPINS[3]} / ${FREE_SPINS[4]} / ${FREE_SPINS[5]} free spins, wins ×${FREE_MULT}`,
-              `💰 **${JACKPOT_SCATTERS}+ ${SYM.SC.short}** on one spin wins the **jackpot pot** (every spin anywhere adds ${POT_SHARE * 100}%)`,
+              `💰 **${JACKPOT_SCATTERS}+ ${SYM.SC.short}** on your spin (not in free spins) wins the **jackpot pot** (every spin anywhere adds ${POT_SHARE * 100}%)`,
             ].join('\n'),
+            inline: false,
+          },
+          {
+            // 26 items don't fit with all three amounts: the 5-in-a-row prize, rarest first
+            name: '💰 Paytable · 5 in a row (× bet)',
+            value: SYMBOLS.filter((x) => x.pays).reverse().map((x) => `${x.prismatic ? '🌈' : ''}${x.short} **${x.pays![2] / 10}**`).join(' · ').slice(0, 1024),
             inline: false,
           },
         ],
@@ -210,6 +216,9 @@ export class Casino {
       ? `🎁 **${r.base.scatters} ${SYM.SC.short}!** ${r.free.spins} free spins at ${FREE_MULT}×: won **${fmt(pts(r.free.pay))}**${r.free.bestPay ? ` (best spin ${fmt(pts(r.free.bestPay))})` : ''}`
       : '';
     const lines = [...r.base.wins].sort((a, b) => b.pay - a.pay).slice(0, 4).map((w) => `${w.key === 'recipe' ? '🔨' : '•'} ${lineName(w)} → ${fmt(pts(w.pay))}`);
+    const twilightLine = r.base.twilight.length
+      ? `🌗 **${SYM.TE.short}!** Reel${r.base.twilight.length > 1 ? 's' : ''} ${r.base.twilight.map((x) => x + 1).join(' & ')} turned wild, wins ×${r.base.mult}`
+      : '';
     const more = r.base.wins.length > 4 ? ` · ${r.base.wins.length - 4} more line${r.base.wins.length - 4 === 1 ? '' : 's'}` : '';
     const headline =
       jackpot ? `💰 **JACKPOT! ${fmt(jackpot)} points!**`
@@ -222,6 +231,7 @@ export class Casino {
       jackpot ? { text: `JACKPOT · ${fmt(jackpot)}`, mood: 'jackpot' as const }
       : r.free.spins ? { text: `${r.free.spins} FREE SPINS`, mood: 'free' as const }
       : net >= bet * 9 ? { text: `BIG WIN · ${Math.round(payout / bet)}×`, mood: 'win' as const }
+      : r.base.twilight.length ? { text: `TWILIGHT'S EDGE · ×${r.base.mult}`, mood: 'free' as const }
       : null;
     const png = await renderSlots(r.base, banner, this.assets).catch((e) => {
       this.log(`casino: slots image failed: ${(e as Error).message}`);
@@ -233,6 +243,7 @@ export class Casino {
         color: jackpot ? 0xf5c542 : r.free.spins ? 0xb28dff : payout > bet ? 0x3fb950 : payout > 0 ? 0x8b949e : 0xf85149,
         description: [
           `<@${userId}> bet **${fmt(bet)}**: ${headline}`,
+          twilightLine,
           lines.length ? `${lines.join('\n')}${more}` : '',
           freeLine,
           jackpot || r.free.spins ? `Total won: **${fmt(payout)}**` : '',
