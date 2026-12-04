@@ -1,7 +1,7 @@
 import type { AssetSource } from '../assets/ddragon.ts';
 import type { CasinoRow, Repo } from '../db/repo.ts';
 import { renderSlots } from '../render/image/slots.ts';
-import { FREE_MULT, FREE_SPINS, JACKPOT_EVERY, TWILIGHT_MULT, JACKPOT_SCATTERS, lineName, MIN_BET, play, POT_SEED, POT_SHARE, RECIPE_PAY, SYM, SYMBOLS } from './slots.ts';
+import { evaluate, REELS, ROWS, type Grid, FREE_MULT, FREE_SPINS, JACKPOT_EVERY, TWILIGHT_MULT, JACKPOT_SCATTERS, lineName, MIN_BET, play, POT_SEED, POT_SHARE, RECIPE_PAY, SYM, SYMBOLS } from './slots.ts';
 import { parseAmount, START_POINTS } from './bets.ts';
 import type { LogPoster, Reply } from './service.ts';
 
@@ -68,10 +68,25 @@ export class Casino {
     return amount;
   }
 
-  /** $casino: the lobby with the game buttons. */
-  lobby(userId: string, prefix = '$'): Reply {
+  /** $casino: the lobby with the game buttons; the server's biggest slots win is its picture. */
+  async lobby(userId: string, prefix = '$', guildId: string | null = null): Promise<Reply> {
     const fmt = (n: number) => n.toLocaleString('en-US');
     const st = this.repo.casinoStats(userId);
+    const top = guildId ? this.repo.casinoTopWin(guildId) : undefined;
+    let record: { png: Buffer; line: string } | null = null;
+    if (top) {
+      try {
+        const grid = (JSON.parse(top.state) as { grid?: Grid }).grid;
+        // only 5×3 grids (anything older doesn't render)
+        if (grid && grid.length === REELS && grid.every((c) => c.length === ROWS && c.every((k) => k in SYM))) {
+          const won = (top.payout ?? 0) - top.bet;
+          const png = await renderSlots(evaluate(grid), { text: `SERVER RECORD · +${fmt(won)}`, mood: 'jackpot' }, this.assets);
+          record = { png, line: `🏆 Server record: <@${top.user_id}> won **${fmt(top.payout ?? 0)}** on a ${fmt(top.bet)} bet <t:${Math.floor(top.created_at / 1000)}:R>` };
+        }
+      } catch (e) {
+        this.log(`casino: record image failed: ${(e as Error).message}`);
+      }
+    }
     return {
       embed: {
         title: '🎰 Zeke Casino',
@@ -80,7 +95,9 @@ export class Casino {
           `You have **${fmt(this.balance(userId))}** points (the same points as bets).`,
           st.games ? `Casino so far: ${st.games} game${st.games === 1 ? '' : 's'} · **${st.net >= 0 ? '+' : ''}${fmt(st.net)}** net${st.best > 0 ? ` · best +${fmt(st.best)}` : ''}` : '',
           'Pick a game, then your bet. Everyone in the channel sees how it goes.',
+          record?.line ?? '',
         ].filter(Boolean).join('\n'),
+        ...(record ? { image: { url: 'attachment://record.png' } } : {}),
         fields: [
           {
             name: '🃏 Blackjack',
@@ -108,7 +125,7 @@ export class Casino {
         ],
         footer: { text: `Points aren't real · ${prefix}points · ${prefix}pay` },
       },
-      files: [],
+      files: record ? [{ name: 'record.png', data: record.png }] : [],
       components: [{
         type: 1,
         components: [
@@ -185,6 +202,13 @@ export class Casino {
   }
 
   // ---------------------------------------------------------------- slots
+
+  /** $admin casino clear: refund open hands, delete all casino history and reset the pot. */
+  clearAll(): { games: number; refunded: number } {
+    const r = this.repo.casinoClear();
+    this.repo.setKv('slots_pot', String(POT_SEED));
+    return r;
+  }
 
   /** The shared jackpot pot (all servers). */
   pot(): number {

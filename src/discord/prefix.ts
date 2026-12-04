@@ -447,6 +447,26 @@ export function createPrefixHandler(
           });
           return;
         }
+        case 'casino': {
+          const sub = (rest[0] ?? 'help').toLowerCase();
+          if (sub === 'clear' || sub === 'reset' || sub === 'wipe') {
+            if (!rest.some((w) => w.toLowerCase() === 'confirm')) {
+              await send({ title: '🎰 Casino', color: COLORS.loss, description: `This deletes **all casino history** in every server: every slots spin and blackjack hand, the stats, jackpot history and server records, and resets the jackpot pot to 10,000. Hands still being played get their bet back. Balances stay.\nRun \`${prefix}admin casino clear confirm\` to do it.` });
+              return;
+            }
+            const r = service.casino.clearAll();
+            await send({ title: '🎰 Casino cleared', color: COLORS.win, description: `Deleted ${r.games} game${r.games === 1 ? '' : 's'}${r.refunded ? ` and refunded ${r.refunded} open hand${r.refunded === 1 ? '' : 's'}` : ''}. The jackpot pot is back to 10,000.` });
+            return;
+          }
+          await send({
+            title: '🎰 Casino (owner)',
+            color: COLORS.info,
+            description: [
+              `\`${prefix}admin casino clear confirm\` delete all slots and blackjack history everywhere (stats, jackpots, records), reset the pot; open hands are refunded, balances stay`,
+            ].join('\n'),
+          });
+          return;
+        }
         case 'names':
         case 'renames': {
           const n = await service.refreshNames();
@@ -538,6 +558,7 @@ export function createPrefixHandler(
               `\`${prefix}admin globallb [daily|weekly] [solo|flex|5s]\` leaderboard of every account`,
               `\`${prefix}admin remove <Name#TAG> [confirm]\` delete an account's games and links`,
               `\`${prefix}admin points\` bet points: add, remove, set, reset, mass reset or wipe`,
+              `\`${prefix}admin casino\` casino: clear all slots and blackjack history`,
               `\`${prefix}admin names\` check every linked/tracked account for a new Riot ID now (renames are also picked up from games)`,
               `\`${prefix}admin 5v5\` in-house 5v5s: list, pool, team generator (tryhard / random / offrole)`,
             ].join('\n'),
