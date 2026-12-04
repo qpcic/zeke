@@ -116,6 +116,10 @@ test('$casino: lobby, blackjack (stand, double, natural, bust, idle), slots', as
   assert.equal(s.files[0]!.name, 'slots.png');
   assert.equal(s.embed.image!.url, 'attachment://slots.png');
   assert.equal((s.components![0] as any).components[0].custom_id, 'cas:sla:u1:10');
+  const change = (s.components![0] as any).components[1];
+  assert.equal(change.label, '✏️ Change bet');
+  assert.equal(change.custom_id, 'cas:chg:u1:10');
+  assert.equal(change.disabled, false);
   assert.equal(casino.pot(), 10_001, 'pot grew by 10% of the bet');
   // everything Long Sword pays 10 lines × 40 too; a grid of Mejai's is the jackpot (and free spins)
   let k = 0;
@@ -214,6 +218,7 @@ test("$casino: Gambler's Blade gives 5 free spins at that bet, then it's back to
   assert.equal(casino.balance('u1'), 800, 'the bet is gone, nothing paid');
   assert.deepEqual(casino.blade('u1'), { bet: 200, left: 5 });
   assert.equal((hit.components![0] as any).components[0].label, '🗡️ Free spin · 5 left');
+  assert.equal((hit.components![0] as any).components[1].disabled, true, 'no changing the bet during Blade spins');
   // the 5 free spins: no cost, paid at 200 whatever amount is asked for; a losing grid stays losing
   service.casinoRng = gridRng(...LOSE);
   for (let i = 4; i >= 0; i--) {

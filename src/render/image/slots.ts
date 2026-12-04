@@ -95,6 +95,7 @@ export async function renderSlots(
       }
       const hit = won.has(id), sc = scatter.has(id);
       const locked = extra.locked?.some(([r, w]) => r === reel && w === row) ?? false;
+      const struck = spin.struck?.some(([r, w]) => r === reel && w === row) ?? false;
       const blade = extra.blade && k === 'GB';
       if (SYM[k].prismatic) {
         // Arena prismatic items: a rainbow ring
@@ -105,14 +106,14 @@ export async function renderSlots(
         ctx.strokeStyle = g;
         ctx.stroke();
       }
-      if ((anything || extra.blade) && !hit && !sc && !blade && !locked) {
+      if ((anything || extra.blade) && !hit && !sc && !blade && !locked && !struck) {
         ctx.fillStyle = 'rgba(22,23,26,0.55)';
         rounded(ctx, x, y, CELL, CELL, 12);
         ctx.fill();
       }
       rounded(ctx, x, y, CELL, CELL, 12);
-      ctx.lineWidth = hit || sc || blade || locked ? 4 : 2;
-      ctx.strokeStyle = blade ? C.purple : sc ? C.purple : hit ? C.gold : locked ? '#c0c6d0' : '#2c2e35';
+      ctx.lineWidth = hit || sc || blade || locked || struck ? 4 : 2;
+      ctx.strokeStyle = blade ? C.purple : sc ? C.purple : hit ? C.gold : struck ? '#4dd0e1' : locked ? '#c0c6d0' : '#2c2e35';
       ctx.stroke();
     }
   }
