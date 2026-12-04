@@ -55,6 +55,15 @@ export async function renderSlots(spin: SpinResult, banner: { text: string; mood
     ctx.textAlign = 'left';
   }
 
+  // Twilight's Edge reels: a dusk glow behind the whole (now wild) reel
+  for (const reel of spin.twilight) {
+    const { x, y } = at(reel, 0);
+    const g = ctx.createLinearGradient(x, y, x, y + ROWS * CELL + (ROWS - 1) * GAP);
+    g.addColorStop(0, '#ff9f4377'); g.addColorStop(0.5, '#b28dff77'); g.addColorStop(1, '#4c8dff77');
+    rounded(ctx, x - 6, y - 6, CELL + 12, ROWS * CELL + (ROWS - 1) * GAP + 12, 16);
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
   for (let reel = 0; reel < REELS; reel++) {
     for (let row = 0; row < ROWS; row++) {
       const { x, y } = at(reel, row);

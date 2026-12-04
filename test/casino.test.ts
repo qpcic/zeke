@@ -8,7 +8,7 @@ function gridRng(...rows: string[]) {
   const cells = rows.map((r) => r.split(' '));
   const vals: number[] = [];
   for (let reel = 0; reel < 5; reel++) {
-    const pool = SYMBOLS.filter((x) => x.key !== 'W' || (reel >= 1 && reel <= 3));
+    const pool = SYMBOLS.filter((x) => (x.key !== 'W' && x.key !== 'TE') || (reel >= 1 && reel <= 3));
     const total = pool.reduce((n, x) => n + x.weight, 0);
     for (let row = 0; row < 3; row++) {
       let acc = 0;
@@ -54,7 +54,7 @@ test('$casino: lobby, blackjack (stand, double, natural, bust, idle), slots', as
   const lobby = await runCommand(service, { ...ctx, style: '$', name: 'casino' });
   assert.match(lobby.embed.description!, /You have \*\*1,000\*\* points/);
   assert.deepEqual((lobby.components![0] as any).components.map((b: any) => b.custom_id), ['cas:bj', 'cas:sl', 'cas:bal', 'cas:stats']);
-  assert.match(JSON.stringify(lobby.embed.fields), /🌈 \*\*Golden Spatula\*\* 70 \/ 350 \/ 1750×/);
+  assert.match(lobby.embed.fields![2]!.value, /^🌈Demon King's Crown \*\*2500\*\* · 🌈Golden Spatula/, 'the Crown is the top prize');
   assert.match(lobby.embed.fields![1]!.name, /jackpot pot 10,000/);
 
   // stand on 17, dealer 16 draws a 5: dealer 21 wins
@@ -105,26 +105,26 @@ test('$casino: lobby, blackjack (stand, double, natural, bust, idle), slots', as
   // can't bet more than you have
   assert.throws(() => casino.bjStart('g1', 'c1', 'u1', '99999'), /from 1 to 1,300/);
 
-  // slots: Demon King's Crown on reels 1 and 5, Guardian Angels between: 10 lines × 5 Crowns
-  service.casinoRng = () => 0.95;
+  // slots: Demon King's Crowns on reels 1 and 5, Guardian Angels between: 10 lines × 5 Crowns
+  service.casinoRng = gridRng('DK W W W DK', 'DK W W W DK', 'DK W W W DK');
   assert.throws(() => casino.bjStart('g1', 'c1', 'u1', '0'), /whole number/);
   await assert.rejects(casino.spin('g1', 'c1', 'u1', '5'), /at least 10/);
   const s = await casino.spin('g1', 'c1', 'u1', '10');
-  assert.match(s.embed.description!, /BIG WIN: 80,000/, s.embed.description);
-  assert.equal(casino.balance('u1'), 1300 + 79_990);
+  assert.match(s.embed.description!, /BIG WIN: 250,000/, s.embed.description);
+  assert.equal(casino.balance('u1'), 1300 + 249_990);
   assert.equal(s.files[0]!.name, 'slots.png');
   assert.equal(s.embed.image!.url, 'attachment://slots.png');
   assert.equal((s.components![0] as any).components[0].custom_id, 'cas:sla:u1:10');
   assert.equal(casino.pot(), 10_001, 'pot grew by 10% of the bet');
   // everything Long Sword pays 10 lines × 40 too; a grid of Mejai's is the jackpot (and free spins)
   let k = 0;
-  service.casinoRng = () => (k++ < 15 ? 0.999 : 0.01); // base spin all Mejai's, free spins all Long Sword
+  service.casinoRng = () => (k++ < 15 ? 0.99 : 0.01); // base spin all Mejai's, free spins all Long Sword
   const jp = await casino.spin('g1', 'c1', 'u1', '100');
   assert.match(jp.embed.description!, /JACKPOT! 10,0\d\d points!/);
-  assert.match(jp.embed.description!, /15 Mejai's!\*\* 100 free spins/);
+  assert.match(jp.embed.description!, /15 Mejai's!\*\* 50 free spins/);
   assert.equal(casino.pot(), 10_000, 'pot starts again');
   const after = casino.balance('u1');
-  assert.ok(after > 81_290 + 10_000, `${after}`);
+  assert.ok(after > 251_290 + 10_000, `${after}`);
 
   const lobby2 = casino.lobby('u1');
   assert.match(lobby2.embed.description!, /Casino so far: 7 games/);
@@ -146,7 +146,7 @@ test('$casino stats: totals, house, biggest wins, jackpots and pot progress', as
   service.casinoRng = gridRng(...LOSE);
   await casino.spin('g1', 'c1', 'u1', '100');
   let k = 0;
-  service.casinoRng = () => (k++ < 15 ? 0.999 : 0.01);
+  service.casinoRng = () => (k++ < 15 ? 0.99 : 0.01);
   await casino.spin('g1', 'c1', 'u1', '100');
   service.casinoRng = deck('A', 'K', '9', '7');
   casino.bjStart('g1', 'c1', 'u2', '200');
