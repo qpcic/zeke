@@ -25,8 +25,6 @@ export const BAILOUT_TO = 100;
 export const GAME_REWARD = 1000;
 /** ...plus this much for each person who bet on that game. */
 export const BETTOR_BONUS = 250;
-/** After a bailout you can't /pay for this long. */
-export const PAY_BAILOUT_LOCK_MS = 24 * 3_600_000;
 /** Old rounds (before odds) and even matchups. */
 export const PAYOUT = 2;
 /** Win chance is kept within this range, so odds stay between ~1.3x and ~4x. */
@@ -165,11 +163,14 @@ export class Bets {
       // spotted late (idle players are checked less often): too late for fair bets
       if (game.gameStartTime && this.now() - game.gameStartTime > LATE_MS) continue;
       const matchId = `${game.platformId}_${game.gameId}`;
-      const me = game.participants.find((p) => p.puuid === player.puuid);
-      if (!me) continue;
+      if (!game.participants.some((p) => p.puuid === player.puuid)) continue;
       for (const guild of this.repo.guildsTracking(player.puuid)) {
         if (!guild.bet_channel_id) continue;
         const tracked = new Map(this.repo.trackedInGuild(guild.guild_id).map((p) => [p.puuid, p]));
+        // a post for every tracked player in the game, whoever was spotted first (teammates and
+        // opponents alike); posts already open for this game here are skipped
+        for (const me of game.participants.filter((p) => p.puuid && tracked.has(p.puuid))) {
+        const focus = tracked.get(me.puuid!)!;
         const who = (team: number): Who[] => game.participants
           .filter((p) => p.teamId === team && p.puuid && tracked.has(p.puuid))
           .map((p) => ({
@@ -179,13 +180,13 @@ export class Bets {
         const players = who(me.teamId);
         const opponents = who(me.teamId === 100 ? 200 : 100);
         const id = this.repo.createBetRound({
-          guild_id: guild.guild_id, match_id: matchId, puuid: player.puuid, team_id: me.teamId, queue_id: queueId,
+          guild_id: guild.guild_id, match_id: matchId, puuid: focus.puuid, team_id: me.teamId, queue_id: queueId,
           players: JSON.stringify(players), opponents: JSON.stringify(opponents),
           participants: JSON.stringify(game.participants.map((p) => p.puuid).filter(Boolean)),
           channel_id: guild.bet_channel_id,
           opened_at: this.now(), closes_at: this.now() + BET_WINDOW_MS,
         });
-        if (id === null) continue; // a teammate already opened this game's round here
+        if (id === null) continue; // this player's post for the game is already up here
         try {
           if (!drafts.has(game.gameId)) {
             drafts.set(game.gameId, this.draft ? this.draft(player, game).catch((e) => {
@@ -199,7 +200,7 @@ export class Bets {
           // the draft looked up everyone's rank, so the odds come from the rank cache
           const w = this.winChance(game, me.teamId, queueId);
           const avgText = (v: number | null) => (v === null ? '?' : formatRank(rankAt(Math.round(v)) as Rank));
-          this.repo.setBetRoundOdds(id, odds(w.p), odds(1 - w.p), JSON.stringify(this.markets(player.puuid)),
+          this.repo.setBetRoundOdds(id, odds(w.p), odds(1 - w.p), JSON.stringify(this.markets(focus.puuid)),
             JSON.stringify({ p: Math.round(w.p * 100), mine: avgText(w.mine), theirs: avgText(w.theirs) }));
           const reply = this.roundReply(this.repo.getBetRound(id)!);
           // the draft goes on the message as its own image: Discord shows it much bigger than inside the embed
@@ -209,6 +210,7 @@ export class Bets {
         } catch (e) {
           this.log(`bets: could not post round for ${matchId} in ${guild.guild_id}: ${(e as Error).message}`);
           this.repo.deleteBetRound(id);
+        }
         }
       }
     }
@@ -366,10 +368,15 @@ export class Bets {
       ...[...(JSON.parse(r.players) as Who[]), ...(JSON.parse(r.opponents) as Who[])].map((w) => w.puuid),
     ]);
     if (linked.some((p) => inGame.has(p))) throw new BetError("You're in this game, so you can't bet on it.");
+    // one player per match: every tracked player has a post, but you pick one of them
+    const other = this.repo.userRoundsInMatch(r.match_id, userId).find((x) => x.puuid !== r.puuid);
+    if (other) {
+      const name = (JSON.parse(other.players) as Who[]).find((w) => w.puuid === other.puuid)?.name ?? 'another player';
+      throw new BetError(`You already bet on **${name}** in this game: one player per match.`);
+    }
     let points = this.repo.wallet(r.guild_id, userId, START_POINTS);
     let note = '';
     if (points < BAILOUT_BELOW) {
-      this.repo.setKv(`bailout:${userId}`, String(this.now())); // bailout points can't be sent on for a while (/pay)
       this.repo.setWallet(r.guild_id, userId, BAILOUT_TO);
       points = BAILOUT_TO;
       note = ` You were broke, so you got a ${BAILOUT_TO} point bailout.`;
@@ -482,20 +489,13 @@ export class Bets {
     ];
   }
 
-  /**
-   * /pay: send some of your points to someone. Needs a linked account (like betting), and not
-   * within PAY_BAILOUT_LOCK_MS of a bailout, so free bailout points can't be farmed onto a main.
-   */
+  /** /pay: send some of your points to someone. Needs a linked account (like betting). */
   pay(guildId: string | null, from: string, to: string | undefined, amountInput: string | undefined, toIsBot = false, prefix = '/'): Reply {
     const usage = `Usage: \`${prefix}pay @user <amount>\` (100, 1k, half or all)`;
     if (!to) throw new BetError(usage);
     if (to === from) throw new BetError("You can't pay yourself.");
     if (toIsBot) throw new BetError("Bots don't need points.");
     if (!this.repo.linkedPlayers(from).length) throw new BetError('Link your League account first (`/link`) to send points.');
-    const last = Number(this.repo.getKv(`bailout:${from}`) ?? 0);
-    if (this.now() - last < PAY_BAILOUT_LOCK_MS) {
-      throw new BetError(`You got a bailout <t:${Math.floor(last / 1000)}:R>, so you can't send points until <t:${Math.floor((last + PAY_BAILOUT_LOCK_MS) / 1000)}:R>.`);
-    }
     const points = this.repo.wallet(guildId ?? '', from, START_POINTS);
     if (!amountInput) throw new BetError(usage);
     if (points < 1) throw new BetError("You don't have any points to send.");

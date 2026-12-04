@@ -14,7 +14,7 @@ test("slots: Demon King's Crown is the rarest item and the top prize", () => {
   const crown = paying.find((x) => x.key === 'DK')!;
   // every other item is more common (Gambler's Blade is a special, not an item that pays: it's rarer)
   for (const x of SYMBOLS.filter((y) => y.key !== 'DK' && y.key !== 'GB')) assert.ok(x.weight > crown.weight, `${x.key} is rarer than the Crown`);
-  assert.ok(SYM.GB.weight < crown.weight / 3, "Gambler's Blade is the rarest symbol");
+  assert.ok(SYMBOLS.every((x) => x.key === 'GB' || x.weight > SYM.GB.weight), "Gambler's Blade is the rarest symbol");
   for (const x of paying.filter((y) => y.key !== 'DK')) assert.ok(x.pays![2] < crown.pays![2], `${x.key} pays more than the Crown`);
   assert.equal(paying.length, 18, "Gambler's Blade is special, it has no line pays");
 });
@@ -81,8 +81,8 @@ test('slots: free spins and payback over many spins (seeded)', () => {
     if (r.free.spins) fs++;
   }
   const rtp = back / paid;
-  assert.ok(rtp > 0.6 && rtp < 1.6, `rtp ${rtp}`); // ~106% without the Blade's free spins (~125% with); big prizes swing
-  assert.ok(fs > N / 330 && fs < N / 140, `free spins ${fs}`);
+  assert.ok(rtp > 0.5 && rtp < 1.3, `rtp ${rtp}`); // ~84% without the Blade's free spins (~101% with); big prizes swing
+  assert.ok(fs > N / 250 && fs < N / 100, `free spins ${fs}`); // about 1 in 145
 });
 
 test("slots: Gambler's Blade lands at most once, pays nothing; boosted spins lock the middle of reels 3–5", () => {

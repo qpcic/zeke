@@ -63,6 +63,12 @@ export class Repo {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(r.guild_id, r.match_id, r.puuid, r.team_id, r.queue_id, r.players, r.opponents, r.participants, r.channel_id, r.opened_at, r.closes_at);
     return res.changes ? Number(res.lastInsertRowid) : null;
   }
+  /** Rounds (any server) where this user has a bet, prop or parlay on this match. */
+  userRoundsInMatch(matchId: string, userId: string) {
+    return this.db.prepare(`SELECT DISTINCT r.* FROM bet_rounds r JOIN (
+        SELECT round_id, user_id FROM bets UNION SELECT round_id, user_id FROM bet_props
+      ) x ON x.round_id = r.id WHERE r.match_id = ? AND x.user_id = ?`).all(matchId, userId) as unknown as BetRoundRow[];
+  }
   getBetRound(id: number) {
     return this.db.prepare('SELECT * FROM bet_rounds WHERE id = ?').get(id) as BetRoundRow | undefined;
   }
@@ -331,16 +337,16 @@ export class Repo {
   }
 
   /**
-   * How many different people bet on a player's game (any server): bets, props or parlays on a
-   * post for that game where the player is the focus or one of the tracked players on their team.
+   * How many different people bet on a player's game (any server): bets, props or parlays on
+   * that player's own bet post for the game.
    */
   bettorsOn(matchId: string, puuid: string): number {
     const r = this.db.prepare(`
       SELECT COUNT(DISTINCT x.user_id) AS n FROM (
         SELECT user_id, round_id FROM bets UNION SELECT user_id, round_id FROM bet_props
       ) x JOIN bet_rounds r ON r.id = x.round_id
-      WHERE r.match_id = ? AND (r.puuid = ? OR EXISTS (SELECT 1 FROM json_each(r.players) j WHERE json_extract(j.value, '$.puuid') = ?))
-    `).get(matchId, puuid, puuid) as { n: number };
+      WHERE r.match_id = ? AND r.puuid = ?
+    `).get(matchId, puuid) as { n: number };
     return Number(r.n);
   }
 

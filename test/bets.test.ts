@@ -32,13 +32,17 @@ test('bets: round opens when a tracked player is in a ranked game, locks, pays 2
   await service.tick();
   clock.advance(20 * MIN);
 
-  // both tracked players in the same game, same team: one round
+  // both tracked players in the same game, same team: a post for each
   const g = mock.startLive({ players: [{ puuid: a.puuid, team: 100, championId: 103 }, { puuid: b.puuid, team: 100, championId: 64 }] });
   clock.advance(2 * MIN);
   await service.tick();
   const posts = [...msgs.values()].filter((m) => m.channelId === '777');
-  assert.equal(posts.length, 1, 'one round for the game');
-  const round = posts[0]!;
+  assert.equal(posts.length, 2, 'a post for every tracked player in the game');
+  const round = posts.find((m) => /^🎲 Kitten/.test(m.reply.embed.title!))!;
+  const mapet = posts.find((m) => /^🎲 Mapet/.test(m.reply.embed.title!))!;
+  assert.ok(mapet, "Mapet's own post");
+  assert.match(mapet.reply.embed.description!, /with \*\*Kitten\*\*/);
+  const mapetId = Number((mapet.reply.components![0] as any).components[0].custom_id.split(':')[2]);
   assert.match(round.reply.embed.title!, /^🎲 Kitten/);
   assert.match(round.reply.embed.description!, /with \*\*Mapet\*\*/);
   assert.match(round.reply.embed.description!, /No bets yet · closes/);
@@ -54,6 +58,9 @@ test('bets: round opens when a tracked player is in a ranked game, locks, pays 2
   assert.throws(() => service.bets.place(roundId, 'nolink', 'win', '100'), /Link your League account first/);
   service.bets.place(roundId, 'u4', 'win', '200');
   service.bets.place(roundId, 'u2', 'loss', 'half');
+  // one player per match: u2 backed Kitten, so not Mapet too (bets, props or parlays)
+  assert.throws(() => service.bets.place(mapetId, 'u2', 'win', '10'), /already bet on \*\*Kitten\*\* in this game/);
+  assert.throws(() => service.bets.placeProp(mapetId, 'u2', 'kills', 'over', '10'), /one player per match/);
   const r3 = service.bets.place(roundId, 'u3', 'win', 'all');
   assert.match(r3.note, /Bet \*\*1000\*\* on \*\*Win\*\* at 2× \(pays 2000\)\. 0 points left/);
   assert.throws(() => service.bets.place(roundId, 'u2', 'win', '5'), /already bet/);

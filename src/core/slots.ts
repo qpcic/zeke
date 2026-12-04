@@ -22,10 +22,11 @@
  * 19 items, from components (Long Sword, Dagger…) through legendaries (Black Cleaver … Rabadon's) to
  * Arena prismatics; Demon King's Crown is the rarest item and the top prize (5 on a line: 2,500× the
  * bet).
- * Gambler's Blade lands about one spin in 120 (rarer than the Crown, at most one a grid); its 5
- * boosted spins are worth ~24× the bet. Fulmination lands about one spin in 30 (~6× the bet).
- * All in: ~125% back on average (Blade ~19%). Some win on ~57% of spins (mostly small), Twilight's
- * Edge one in ~38, free spins one in ~170, the jackpot one in ~25,000 (simulated, 1.9M spins).
+ * Gambler's Blade lands about one spin in 115 (rarer than the Crown, at most one a grid); its 5
+ * boosted spins are worth ~19× the bet. Fulmination lands about one spin in ~45 (~5× the bet).
+ * All in: ~101% back on average (Blade ~17%); the rare items and specials were made ~30–37% rarer
+ * to get there. Some win on ~60% of spins (mostly small), Twilight's Edge one in ~56, free spins
+ * one in ~145, the jackpot one in ~25,000 (simulated, 3M spins).
  */
 
 export type SymKey =
@@ -47,26 +48,26 @@ export const SYMBOLS: SlotSymbol[] = [
   { key: 'BF', id: 1038, name: 'B. F. Sword', short: 'B. F. Sword', weight: 8, pays: [10, 30, 100] },
   { key: 'NR', id: 1058, name: 'Needlessly Large Rod', short: 'Large Rod', weight: 7, pays: [12, 40, 120] },
   // legendaries
-  { key: 'BC', id: 3071, name: 'Black Cleaver', short: 'Black Cleaver', weight: 4.5, pays: [25, 90, 350] },
-  { key: 'ZH', id: 3157, name: "Zhonya's Hourglass", short: "Zhonya's", weight: 4, pays: [30, 120, 500] },
-  { key: 'DD', id: 6333, name: "Death's Dance", short: "Death's Dance", weight: 4, pays: [30, 120, 500] },
-  { key: 'IE', id: 3031, name: 'Infinity Edge', short: 'Infinity Edge', weight: 3, pays: [40, 180, 600] },
-  { key: 'RB', id: 3089, name: "Rabadon's Deathcap", short: "Rabadon's", weight: 2.5, pays: [60, 300, 1200] },
+  { key: 'BC', id: 3071, name: 'Black Cleaver', short: 'Black Cleaver', weight: 3.105, pays: [25, 90, 350] },
+  { key: 'ZH', id: 3157, name: "Zhonya's Hourglass", short: "Zhonya's", weight: 2.76, pays: [30, 120, 500] },
+  { key: 'DD', id: 6333, name: "Death's Dance", short: "Death's Dance", weight: 2.76, pays: [30, 120, 500] },
+  { key: 'IE', id: 3031, name: 'Infinity Edge', short: 'Infinity Edge', weight: 2.07, pays: [40, 180, 600] },
+  { key: 'RB', id: 3089, name: "Rabadon's Deathcap", short: "Rabadon's", weight: 1.725, pays: [60, 300, 1200] },
   // Arena prismatics, rarest last: Demon King's Crown is the rarest item and the top prize
-  { key: 'DH', id: 447106, name: 'Dragonheart', short: 'Dragonheart', weight: 0.911, pays: [120, 600, 2500], prismatic: true },
-  { key: 'HH', id: 447103, name: "Hemomancer's Helm", short: "Hemomancer's Helm", weight: 0.781, pays: [150, 750, 3000], prismatic: true },
-  { key: 'OB', id: 447111, name: "Overlord's Bloodmail", short: "Overlord's Bloodmail", weight: 0.781, pays: [150, 750, 3000], prismatic: true },
+  { key: 'DH', id: 447106, name: 'Dragonheart', short: 'Dragonheart', weight: 0.6286, pays: [120, 600, 2500], prismatic: true },
+  { key: 'HH', id: 447103, name: "Hemomancer's Helm", short: "Hemomancer's Helm", weight: 0.5389, pays: [150, 750, 3000], prismatic: true },
+  { key: 'OB', id: 447111, name: "Overlord's Bloodmail", short: "Overlord's Bloodmail", weight: 0.5389, pays: [150, 750, 3000], prismatic: true },
   // special (no line pays): at most one per grid; the spin it lands on pays nothing, the next
   // BLADE_SPINS spins are free at that bet with BLADE_LOCK squares locked to Guardian Angels
   { key: 'GB', id: 447101, name: "Gambler's Blade", short: "Gambler's Blade", weight: 0.065, prismatic: true },
-  { key: 'GS', id: 4403, name: 'The Golden Spatula', short: 'Golden Spatula', weight: 0.456, pays: [400, 2000, 10000], prismatic: true },
-  { key: 'DK', id: 443056, name: "Demon King's Crown", short: "Demon King's Crown", weight: 0.247, pays: [1000, 5000, 25000], prismatic: true },
+  { key: 'GS', id: 4403, name: 'The Golden Spatula', short: 'Golden Spatula', weight: 0.3146, pays: [400, 2000, 10000], prismatic: true },
+  { key: 'DK', id: 443056, name: "Demon King's Crown", short: "Demon King's Crown", weight: 0.1704, pays: [1000, 5000, 25000], prismatic: true },
   { key: 'W', id: 3026, name: 'Guardian Angel', short: 'Guardian Angel', weight: 5.34 },
   { key: 'SC', id: 3041, name: "Mejai's Soulstealer", short: "Mejai's", weight: 2.99 },
   // special: at most one per grid; lightning strikes FULMINATION_STRIKES random squares into Guardian Angels
-  { key: 'FU', id: 443055, name: 'Fulmination', short: 'Fulmination', weight: 0.27, prismatic: true },
+  { key: 'FU', id: 443055, name: 'Fulmination', short: 'Fulmination', weight: 0.18, prismatic: true },
   // special: lands on reels 2–4; its whole reel turns wild and every win that spin is ×2 (×4 with two…)
-  { key: 'TE', id: 447121, name: "Twilight's Edge", short: "Twilight's Edge", weight: 0.36, prismatic: true },
+  { key: 'TE', id: 447121, name: "Twilight's Edge", short: "Twilight's Edge", weight: 0.2268, prismatic: true },
 ];
 export const SYM = Object.fromEntries(SYMBOLS.map((s) => [s.key, s])) as Record<SymKey, SlotSymbol>;
 

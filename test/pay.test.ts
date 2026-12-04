@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PAY_BAILOUT_LOCK_MS } from '../src/core/bets.ts';
 import { runCommand } from '../src/discord/actions.ts';
 import { parsePrefix } from '../src/discord/prefix.ts';
 import { setup } from './helpers.ts';
@@ -8,7 +7,7 @@ import { setup } from './helpers.ts';
 const ranks = [{ queueType: 'RANKED_SOLO_5x5', tier: 'GOLD', rank: 'II', lp: 50, wins: 10, losses: 10 }];
 
 test('$pay / /pay: send points, checks, bailout lock', async () => {
-  const { mock, service, clock } = setup();
+  const { mock, service } = setup();
   mock.addAccount('Payer', 'EUW', 'EUW1', ranks);
   await service.linkUser('u1', 'EUW', 'Payer#EUW');
   const ctx = { callerId: 'u1', guildId: 'g1', canManageGuild: false };
@@ -37,10 +36,7 @@ test('$pay / /pay: send points, checks, bailout lock', async () => {
   await assert.rejects(run('u2', '-5'), /from 1 to 350/);
   await assert.rejects(run('u1', '10', 'u2'), /Link your League account/); // u2 has no link
 
-  // a bailout locks sending for a day
-  service.repoForAdmin().setKv('bailout:u1', String(clock.now()));
-  await assert.rejects(run('u2', '10'), /got a bailout/);
-  clock.advance(PAY_BAILOUT_LOCK_MS + 1);
+  // no lock after a bailout: everything can be sent
   await run('u2', 'all');
   assert.equal(service.bets.balance('', 'u1'), 0);
   await assert.rejects(run('u2', '1'), /don't have any points/);
