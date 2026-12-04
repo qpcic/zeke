@@ -8,12 +8,12 @@
  *   Infinity Edge (at most one Guardian Angel filling in).
  * - Scatter: 3 / 4 / 5+ Mejai's anywhere → 8 / 12 / 20 free spins, every win ×2; more Mejai's
  *   during free spins add spins.
- * - Jackpot: 5+ Mejai's on any spin wins the shared pot (every spin in every server adds 1%).
+ * - Jackpot: 5+ Mejai's on any spin wins the shared pot (every spin in every server adds 10% of its bet).
  *
  * Items run from components (Long Sword, Ruby Crystal…) up to Arena prismatics (Dragonheart, Demon
  * King's Crown and the Golden Spatula, whose 5 on a line pays 2,500× the bet).
  * With these weights and pays the machine returns ~93.5% (lines and recipe ~75%, free spins ~18%)
- * plus the 1% that feeds the pot. It's swingy: a win of more than the bet ~14% of spins, 100×+ about
+ * plus the 10% of every bet that feeds the pot (paid out in jackpots, so slots as a whole return ~103%). It's swingy: a win of more than the bet ~14% of spins, 100×+ about
  * one spin in 1,150, free spins one in ~78, the jackpot one in ~9,500 (simulated with 1.6M spins).
  */
 
@@ -55,7 +55,7 @@ export const FREE_MULT = 2;
 /** Safety stop for retriggers. */
 const FREE_MAX = 100;
 export const JACKPOT_SCATTERS = 5;
-export const POT_SHARE = 0.01;
+export const POT_SHARE = 0.1;
 export const POT_SEED = 10_000;
 /** About how many spins a jackpot takes on average (simulated). */
 export const JACKPOT_EVERY = 9500;

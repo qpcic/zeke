@@ -307,6 +307,22 @@ export class Repo {
     return { games: Number(r.games), net: Number(r.net), best: Number(r.best) };
   }
 
+  /** Pay a user for playing a logged game, once per game. False if they already got it. */
+  rewardGame(matchId: string, userId: string, points: number, start: number, at: number): boolean {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const res = this.db.prepare('INSERT OR IGNORE INTO game_rewards (match_id, user_id, points, at) VALUES (?, ?, ?, ?)').run(matchId, userId, points, at);
+      if (!res.changes) { this.db.exec('ROLLBACK'); return false; }
+      this.db.prepare('INSERT OR IGNORE INTO wallets (guild_id, user_id, points) VALUES (?, ?, ?)').run(GLOBAL_WALLET, userId, start);
+      this.db.prepare('UPDATE wallets SET points = points + ? WHERE guild_id = ? AND user_id = ?').run(points, GLOBAL_WALLET, userId);
+      this.db.exec('COMMIT');
+      return true;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
   // ---- owner tools ($admin points) ----
   /** Add (or take, with a negative delta) points; never below 0. Returns the new balance. */
   walletAdjust(userId: string, delta: number, start: number): number {
@@ -332,7 +348,7 @@ export class Repo {
     const out = { rounds: n('bet_rounds'), bets: n('bets') + n('bet_props'), wallets: n('wallets') };
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      this.db.exec('DELETE FROM bet_props; DELETE FROM bets; DELETE FROM bet_rounds; DELETE FROM wallets; DELETE FROM point_transfers; DELETE FROM casino_games;');
+      this.db.exec('DELETE FROM bet_props; DELETE FROM bets; DELETE FROM bet_rounds; DELETE FROM wallets; DELETE FROM point_transfers; DELETE FROM casino_games; DELETE FROM game_rewards;');
       this.db.exec('COMMIT');
     } catch (e) {
       this.db.exec('ROLLBACK');

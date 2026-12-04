@@ -115,7 +115,7 @@ test('$casino: lobby, blackjack (stand, double, natural, bust, idle), slots', as
   assert.equal(s.files[0]!.name, 'slots.png');
   assert.equal(s.embed.image!.url, 'attachment://slots.png');
   assert.equal((s.components![0] as any).components[0].custom_id, 'cas:sla:u1:10');
-  assert.equal(casino.pot(), 10_000, 'pot grew by 0.1 (shown rounded down)');
+  assert.equal(casino.pot(), 10_001, 'pot grew by 10% of the bet');
   // everything Long Sword pays 10 lines × 40 too; a grid of Mejai's is the jackpot (and free spins)
   let k = 0;
   service.casinoRng = () => (k++ < 15 ? 0.999 : 0.01); // base spin all Mejai's, free spins all Long Sword
@@ -159,8 +159,8 @@ test('$casino stats: totals, house, biggest wins, jackpots and pot progress', as
   assert.match(r.embed.description!, /🎰 Slots: \*\*3\*\* games .* · 1 free spin rounds/);
   assert.match(r.embed.description!, /🃏 Blackjack: \*\*1\*\* games .* · 1 blackjacks/);
   const jp = r.embed.fields!.find((f) => f.name === '💰 Jackpot')!.value;
-  assert.match(jp, /\*\*1\*\* jackpot hit · 10,00\d points paid/);
-  assert.match(jp, /<@u1> won \*\*10,00\d\*\*/);
+  assert.match(jp, /\*\*1\*\* jackpot hit · 10,0\d\d points paid/);
+  assert.match(jp, /<@u1> won \*\*10,0\d\d\*\*/);
   assert.match(jp, /1 spin since the last jackpot/);
   assert.match(jp, /`░{12}` 0% of the usual wait/);
   const big = r.embed.fields!.find((f) => f.name === '💥 Biggest wins')!.value;
