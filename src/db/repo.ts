@@ -279,6 +279,28 @@ export class Repo {
   casinoStale(beforeMs: number) {
     return this.db.prepare("SELECT * FROM casino_games WHERE status = 'playing' AND updated_at < ?").all(beforeMs) as unknown as CasinoRow[];
   }
+  /** The biggest slots win in one server (for the $casino panel), or none. */
+  casinoTopWin(guildId: string) {
+    return this.db.prepare(`SELECT * FROM casino_games WHERE kind = 'slots' AND guild_id = ? AND status = 'done' AND payout > bet
+      ORDER BY payout - bet DESC, id LIMIT 1`).get(guildId) as CasinoRow | undefined;
+  }
+  /**
+   * Owner reset: refund every hand still being played, then delete all casino games (every server).
+   * Balances otherwise stay as they are.
+   */
+  casinoClear(): { games: number; refunded: number } {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const open = this.db.prepare("SELECT user_id, bet FROM casino_games WHERE status = 'playing'").all() as { user_id: string; bet: number }[];
+      for (const g of open) this.db.prepare('UPDATE wallets SET points = points + ? WHERE guild_id = ? AND user_id = ?').run(g.bet, GLOBAL_WALLET, g.user_id);
+      const games = Number(this.db.prepare('DELETE FROM casino_games').run().changes);
+      this.db.exec('COMMIT');
+      return { games, refunded: open.length };
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
   /** Everyone's casino numbers, for $casino stats. */
   casinoGlobal() {
     const n = (v: unknown) => Number(v ?? 0);

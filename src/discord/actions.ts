@@ -334,7 +334,7 @@ export async function runCommand(service: Service, req: CommandRequest): Promise
     case 'casino':
       if (req.casinoView === 'stats') return service.casino.statsReply(p);
       needGuild();
-      return service.casino.lobby(req.callerId, p);
+      return service.casino.lobby(req.callerId, p, req.guildId);
     case 'pay':
       try {
         return service.bets.pay(needGuild(), req.callerId, req.targetUserId, req.amount, req.targetIsBot, p);

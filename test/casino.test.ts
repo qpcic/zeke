@@ -126,7 +126,7 @@ test('$casino: lobby, blackjack (stand, double, natural, bust, idle), slots', as
   const after = casino.balance('u1');
   assert.ok(after > 251_290 + 10_000, `${after}`);
 
-  const lobby2 = casino.lobby('u1');
+  const lobby2 = await casino.lobby('u1');
   assert.match(lobby2.embed.description!, /Casino so far: 7 games/);
 });
 
@@ -168,4 +168,36 @@ test('$casino stats: totals, house, biggest wins, jackpots and pot progress', as
   assert.match(big, /<@u2> 🃏 \*\*\+300\*\* on 200/);
   assert.match(r.embed.fields!.find((f) => f.name === '📈 Up the most')!.value, /🥇 <@u1>/);
   assert.match(r.embed.fields!.find((f) => f.name === '📉 Down the most')!.value, /<@u3> \*\*−50\*\*/);
+});
+
+test('$casino: the server\'s biggest slots win is the panel picture; $admin casino clear wipes it all', async () => {
+  const { service } = setup();
+  const casino = service.casino;
+  let lobby = await casino.lobby('u1', '$', 'g1');
+  assert.equal(lobby.files.length, 0, 'no record yet');
+  // a small win and a big one in g1, a win in g2
+  service.casinoRng = gridRng('LS LS LS PX CL', 'CL ZH IE LS PX', 'ZH IE LS PX CL');
+  await casino.spin('g1', 'c1', 'u1', '100');
+  service.casinoRng = gridRng('DK W W W DK', 'CL ZH IE LS PX', 'ZH IE LS PX CL');
+  await casino.spin('g1', 'c1', 'u2', '10');
+  service.casinoRng = gridRng('IE IE IE PX CL', 'CL ZH IE LS PX', 'ZH IE LS PX CL');
+  await casino.spin('g2', 'c2', 'u3', '100');
+  lobby = await casino.lobby('u1', '$', 'g1');
+  assert.equal(lobby.files[0]!.name, 'record.png');
+  assert.equal(lobby.embed.image!.url, 'attachment://record.png');
+  assert.match(lobby.embed.description!, /🏆 Server record: <@u2> won \*\*25,\d{3}\*\* on a 10 bet/);
+  const g2 = await casino.lobby('u1', '$', 'g2');
+  assert.match(g2.embed.description!, /Server record: <@u3>/, 'each server has its own record');
+
+  // an open blackjack hand gets its bet back; everything else is gone
+  service.casinoRng = deck('T', '7', '9', '7');
+  casino.bjStart('g1', 'c1', 'u4', '300');
+  assert.equal(casino.balance('u4'), 700);
+  const r = casino.clearAll();
+  assert.deepEqual(r, { games: 4, refunded: 1 });
+  assert.equal(casino.balance('u4'), 1000);
+  assert.ok(casino.balance('u2') > 1000 - 10 + 25_000, 'balances stay');
+  assert.equal(casino.pot(), 10_000);
+  assert.match(casino.statsReply().embed.description!, /Nobody has played yet/);
+  assert.equal((await casino.lobby('u1', '$', 'g1')).files.length, 0);
 });
