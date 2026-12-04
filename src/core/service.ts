@@ -31,7 +31,7 @@ import type { AssetSource, StaticData } from '../assets/ddragon.ts';
 import { championName } from '../assets/ddragon.ts';
 import { performances } from './performance.ts';
 import { renderScoreboard } from '../render/image/scoreboard.ts';
-import { Bets } from './bets.ts';
+import { Bets, GAME_REWARD, START_POINTS } from './bets.ts';
 import { Casino } from './casino.ts';
 import { assignRoles, LIVE_ROLES, roleCounts, type RoleCounts } from './liveRoles.ts';
 import { InhouseAdmin } from './inhouseAdmin.ts';
@@ -1932,6 +1932,12 @@ export class Service {
   private async afterTick(games: GameResult[], adjustments: LpAdjustment[], detected: string[]): Promise<void> {
     await this.postRankChanges(this.rankChanges(games, adjustments));
     for (const g of games) {
+      // a logged game (tracked in a server, not a remake) pays the linked Discord users, once per game
+      if (!g.remake && this.repo.guildsTracking(g.player.puuid).length) {
+        for (const u of this.repo.usersLinkedTo(g.player.puuid)) {
+          this.repo.rewardGame(g.match.metadata.matchId, u, GAME_REWARD, START_POINTS, this.now());
+        }
+      }
       const guilds = this.repo.guildsTracking(g.player.puuid);
       // Linked-only players have no guild; still surface them to the sink under a pseudo-guild.
       if (!guilds.length) guilds.push({ guild_id: 'linked', log_channel_id: null, timezone: this.defaultTz, created_at: 0, recap_channel_id: null, recap_posted_to: 0 });

@@ -342,6 +342,16 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX casino_games_playing ON casino_games(status, updated_at);
   CREATE INDEX casino_games_user ON casino_games(user_id, kind);
   `,
+  /* 26 */ `
+  -- +100 bet points to the Discord users linked to a player, once per logged game
+  CREATE TABLE game_rewards (
+    match_id TEXT NOT NULL,
+    user_id  TEXT NOT NULL,
+    points   INTEGER NOT NULL,
+    at       INTEGER NOT NULL,
+    PRIMARY KEY (match_id, user_id)
+  );
+  `,
 ];
 
 export type DB = DatabaseSync;
