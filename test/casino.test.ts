@@ -121,7 +121,7 @@ test('$casino: lobby, blackjack (stand, double, natural, bust, idle), slots', as
   service.casinoRng = () => (k++ < 15 ? 0.99 : 0.01); // base spin all Mejai's, free spins all Long Sword
   const jp = await casino.spin('g1', 'c1', 'u1', '100');
   assert.match(jp.embed.description!, /JACKPOT! 10,0\d\d points!/);
-  assert.match(jp.embed.description!, /15 Mejai's!\*\* 50 free spins/);
+  assert.match(jp.embed.description!, /15 Mejai's!\*\* 25 free spins/);
   assert.equal(casino.pot(), 10_000, 'pot starts again');
   const after = casino.balance('u1');
   assert.ok(after > 251_290 + 10_000, `${after}`);

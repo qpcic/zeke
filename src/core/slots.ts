@@ -6,7 +6,7 @@
  * - Wild: Guardian Angel (reels 2–4) stands in for any item.
  * - Recipe: B. F. Sword → Pickaxe → Cloak of Agility on reels 1–3 of a line builds an
  *   Infinity Edge (at most one Guardian Angel filling in).
- * - Scatter: 3 / 4 / 5+ Mejai's anywhere → 20 / 30 / 50 free spins, every win ×2; 3+ Mejai's
+ * - Scatter: 3 / 4 / 5+ Mejai's anywhere → 10 / 15 / 25 free spins, every win ×2; 3+ Mejai's
  *   during free spins add FREE_RETRIGGER more (a fixed number, so rounds can't snowball).
  * - Twilight's Edge (Arena prismatic, reels 2–4): its whole reel turns wild and that spin's wins
  *   are doubled (two Edges ×4, three ×8).
@@ -15,11 +15,10 @@
  *
  * 26 items, from components (Long Sword, Dagger…) through legendaries (Thornmail … Rabadon's) to
  * Arena prismatics; Demon King's Crown is the rarest item and the top prize (5 on a line: 2,500× the
- * bet). Guardian Angel is common so lines still land.
- * Deliberately generous: ~217% back on average (base game ~115% incl. Twilight's Edge, free spins
- * ~102%) plus the pot. Some win on ~30% of spins, more than the bet on ~16%, free spins about one
- * spin in 52, Twilight's Edge one in ~45, 100×+ one in ~300, the jackpot one in ~5,000 (simulated,
- * 750k spins).
+ * bet).
+ * Tight: ~17% back on average (Guardian Angel lands on ~4.4% of the squares on reels 2–4, so lines are
+ * rare). Some win on ~9% of spins, more than the bet on ~3%, Twilight's Edge one in ~39, free spins
+ * about one spin in 178, 100×+ one in ~8,000, the jackpot one in ~50,000 (simulated, 1M spins).
  */
 
 export type SymKey =
@@ -60,8 +59,8 @@ export const SYMBOLS: SlotSymbol[] = [
   { key: 'GB', id: 447101, name: "Gambler's Blade", short: "Gambler's Blade", weight: 1, pays: [200, 900, 4000], prismatic: true },
   { key: 'GS', id: 4403, name: 'The Golden Spatula', short: 'Golden Spatula', weight: 0.7, pays: [400, 2000, 10000], prismatic: true },
   { key: 'DK', id: 443056, name: "Demon King's Crown", short: "Demon King's Crown", weight: 0.4, pays: [1000, 5000, 25000], prismatic: true },
-  { key: 'W', id: 3026, name: 'Guardian Angel', short: 'Guardian Angel', weight: 38 },
-  { key: 'SC', id: 3041, name: "Mejai's Soulstealer", short: "Mejai's", weight: 8 },
+  { key: 'W', id: 3026, name: 'Guardian Angel', short: 'Guardian Angel', weight: 8.2 },
+  { key: 'SC', id: 3041, name: "Mejai's Soulstealer", short: "Mejai's", weight: 4.6 },
   // special: lands on reels 2–4; its whole reel turns wild and every win that spin is ×2 (×4 with two…)
   { key: 'TE', id: 447121, name: "Twilight's Edge", short: "Twilight's Edge", weight: 0.55, prismatic: true },
 ];
@@ -80,17 +79,17 @@ const isWild = (k: SymKey) => k === 'W' || k === 'TE';
 export const TWILIGHT_MULT = 2;
 export const RECIPE: SymKey[] = ['BF', 'PX', 'CL'];
 export const RECIPE_PAY = 20;
-export const FREE_SPINS: Record<number, number> = { 3: 20, 4: 30, 5: 50 };
+export const FREE_SPINS: Record<number, number> = { 3: 10, 4: 15, 5: 25 };
 export const FREE_MULT = 2;
 /** 3+ Mejai's during free spins add this many more (a fixed number, so rounds don't snowball). */
-export const FREE_RETRIGGER = 5;
+export const FREE_RETRIGGER = 3;
 /** Safety stop for retriggers. */
 const FREE_MAX = 500;
 export const JACKPOT_SCATTERS = 5;
 export const POT_SHARE = 0.1;
 export const POT_SEED = 10_000;
 /** About how many spins a jackpot takes on average (simulated). */
-export const JACKPOT_EVERY = 5000;
+export const JACKPOT_EVERY = 50_000;
 export const MIN_BET = 10;
 
 /** grid[reel][row] */
