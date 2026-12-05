@@ -26,6 +26,7 @@ profiles, scoreboards, daily and weekly recaps, LP graphs, server leaderboards a
 - **Server leaderboards:** who climbed the most in the past 24 hours or 7 days, with win/loss, LP trend and current rank.
 - **Scout:** type one name from the enemy Ranked 5s or Flex team. Zeke finds their five-stack, works out each player's role and best champions, and suggests what to ban. One-tricks get an OTP badge and go to the top of the ban list.
 - **Champion stats:** `/champ` shows how you do on one champion: W/L, KDA, CS and damage per minute, kill participation, LP and recent games.
+- **Analysis:** `/analyze` (or `$analyze @user`) looks at the last 50 Solo/Duo games: strengths and weaknesses against your lane opponents, champion pool, winrate by game length, and how you do against each kind of team and enemy composition (champion classes and AD/AP damage). With an `ANTHROPIC_API_KEY` set, Claude adds short coaching notes on top: when to pick which champion and what to work on.
 - **Role stats:** `/roles` shows winrate, KDA, CS/min and top champions per position, with your best and worst role marked.
 - **Duos and rivals:** `/duo @friend` is your record together and your best champion pairs; `/rivals @friend` is the head-to-head when you were on opposite teams.
 - **LP race:** `/graph` with several players draws everyone's LP on one chart, so a server race is easy to follow.
@@ -91,6 +92,7 @@ Every command works as a slash command and as a message with the `$` prefix. Wit
 | `/graph [@user \| Name#TAG] [games] [solo\|flex\|5s]` | LP graph over recorded games · `$g` |
 | `/graph compare:@a, kitten [days]` | LP race: up to 6 players on one chart over the last 14 days (or `days`), with each player's net LP and W/L · `$graph @a @b`, `$graph kitten, mapet 30`, `$graph vs @a` (you vs them) |
 | `/roles [@user \| Name#TAG] [solo\|flex\|5s]` | Winrate, KDA, CS/min and top champions per position over the last 50 ranked games, best and worst role marked · `$roles`, `$pos` |
+| `/analyze [@user \| Name#TAG] [solo\|flex\|5s]` | Last 50 Solo/Duo games: strengths, weaknesses, champion pool, team and enemy comps, optional AI notes · `$an` |
 | `/mmr [@user \| Name#TAG] [games] [solo\|flex\|5s]` | Average current rank of the enemies and teammates in your last 10 (up to 20) games, next to your own rank: a hint whether your hidden MMR is above or below it · `$mmr`, `$lobby` |
 | `/scout <Name#TAG> [region] [player_2…5]` | One player: scout their usual Ranked 5s / Flex team from the last 30 games (Ranked 5s first). Up to 5 players: scout each one from their own last 30 ranked games (Ranked 5s first, then the most recent Flex or Solo/Duo), with roles fitted across them and how often they queue together. Roles, best champs, bans · `$scout fram#polar Mapet#MR10 eune` |
 

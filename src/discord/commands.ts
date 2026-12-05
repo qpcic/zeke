@@ -59,6 +59,9 @@ export const commands: RESTPostAPIChatInputApplicationCommandsJSONBody[] = [
     .addStringOption((o) => o.setName('champion').setDescription('Champion (default: your most played)').setAutocomplete(true))))
     .setIntegrationTypes(EVERYWHERE.integrations).setContexts(EVERYWHERE.contexts).toJSON(),
 
+  queueOpt(userOpt(new SlashCommandBuilder().setName('analyze').setDescription('Last 50 Solo/Duo games: strengths, weaknesses, team and enemy comps')))
+    .setIntegrationTypes(EVERYWHERE.integrations).setContexts(EVERYWHERE.contexts).toJSON(),
+
   new SlashCommandBuilder().setName('zeke').setDescription('What Zeke is, how to get started, and useful links')
     .setIntegrationTypes(EVERYWHERE.integrations).setContexts(EVERYWHERE.contexts).toJSON(),
 

@@ -43,13 +43,26 @@ export interface ParticipantDto {
   neutralMinionsKilled: number;
   goldEarned: number;
   totalDamageDealtToChampions: number;
+  physicalDamageDealtToChampions?: number;
+  magicDamageDealtToChampions?: number;
+  trueDamageDealtToChampions?: number;
+  totalDamageTaken?: number;
+  damageSelfMitigated?: number;
+  timeCCingOthers?: number;
   visionScore: number;
   item0: number; item1: number; item2: number; item3: number; item4: number; item5: number; item6: number;
   summoner1Id: number;
   summoner2Id: number;
   perks?: { styles: { description: string; style: number; selections: { perk: number }[] }[] };
   wardsPlaced?: number;
-  challenges?: { kda?: number; killParticipation?: number; teamDamagePercentage?: number };
+  challenges?: {
+    kda?: number;
+    killParticipation?: number;
+    teamDamagePercentage?: number;
+    soloKills?: number;
+    laneMinionsFirst10Minutes?: number;
+    visionScorePerMinute?: number;
+  };
   gameEndedInEarlySurrender: boolean;
   gameEndedInSurrender: boolean;
   pentaKills: number;

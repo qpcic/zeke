@@ -12,7 +12,7 @@ import type { LeagueEntryDto } from '../riot/types.ts';
  * Transport-agnostic command logic. Slash commands and $prefix messages both
  * parse into a CommandRequest and render the returned Reply.
  */
-export type CommandName = 'zeke' | 'ladder' | 'champ' | 'peak' | 'duo' | 'rivals' | 'roles' | 'bets' | 'points' | 'pay' | 'casino' | 'bethistory' | 'betinfo' | 'mmr' | 'link' | 'unlink' | 'mode' | 'profile' | 'recent' | 'live' | 'recap' | 'log' | 'server' | 'graph' | 'daily' | 'weekly' | 'leaderboard' | 'track' | 'scout' | 'help';
+export type CommandName = 'zeke' | 'ladder' | 'champ' | 'analyze' | 'peak' | 'duo' | 'rivals' | 'roles' | 'bets' | 'points' | 'pay' | 'casino' | 'bethistory' | 'betinfo' | 'mmr' | 'link' | 'unlink' | 'mode' | 'profile' | 'recent' | 'live' | 'recap' | 'log' | 'server' | 'graph' | 'daily' | 'weekly' | 'leaderboard' | 'track' | 'scout' | 'help';
 
 export interface CommandRequest {
   name: CommandName;
@@ -170,6 +170,7 @@ export function helpEmbed(p: string): Embed {
           `${c('duo @friend')} your record together · ${c('rivals @friend')} head-to-head`,
           `${c('roles')} winrate, KDA and best champs per position`,
           `${c('mmr [games]')} average rank of your recent lobbies: is your MMR above or below your rank?`,
+          `${c('analyze @user')} last 50 Solo/Duo games: strengths, weaknesses, team and enemy comps${a('an')}`,
         ].join('\n'),
       },
       {
@@ -280,6 +281,10 @@ export async function runCommand(service: Service, req: CommandRequest): Promise
 
     case 'ladder':
       return service.ladder(needGuild(), req.members ?? [], queue);
+
+    case 'analyze':
+      // Solo/Duo unless a queue is named (not the /mode default: the analysis is about solo queue)
+      return withNote(await service.analyze(await target(), req.queue));
 
     case 'champ':
       // Queue only if one was named: by default all ranked queues count.
