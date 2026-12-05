@@ -97,6 +97,7 @@ export async function renderSlots(
       const locked = extra.locked?.some(([r, w]) => r === reel && w === row) ?? false;
       const struck = spin.struck?.some(([r, w]) => r === reel && w === row) ?? false;
       const blade = extra.blade && k === 'GB';
+      const anvil = k === 'SA' || k === 'AN'; // Stat Anvil: just landed, or locked as a wild
       if (SYM[k].prismatic) {
         // Arena prismatic items: a rainbow ring
         const g = ctx.createLinearGradient(x, y, x + CELL, y + CELL);
@@ -106,14 +107,14 @@ export async function renderSlots(
         ctx.strokeStyle = g;
         ctx.stroke();
       }
-      if ((anything || extra.blade) && !hit && !sc && !blade && !locked && !struck) {
+      if ((anything || extra.blade) && !hit && !sc && !blade && !locked && !struck && !anvil) {
         ctx.fillStyle = 'rgba(22,23,26,0.55)';
         rounded(ctx, x, y, CELL, CELL, 12);
         ctx.fill();
       }
       rounded(ctx, x, y, CELL, CELL, 12);
-      ctx.lineWidth = hit || sc || blade || locked || struck ? 4 : 2;
-      ctx.strokeStyle = blade ? C.purple : sc ? C.purple : hit ? C.gold : struck ? '#4dd0e1' : locked ? '#c0c6d0' : '#2c2e35';
+      ctx.lineWidth = hit || sc || blade || locked || struck || anvil ? 4 : 2;
+      ctx.strokeStyle = blade ? C.purple : sc ? C.purple : hit ? C.gold : struck ? '#4dd0e1' : locked ? '#c0c6d0' : anvil ? '#ff9f43' : '#2c2e35';
       ctx.stroke();
     }
   }
