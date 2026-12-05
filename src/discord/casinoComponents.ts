@@ -34,9 +34,10 @@ export async function onCasinoComponent(service: Service, i: ButtonInteraction |
     if (i.isModalSubmit()) {
       const amount = i.fields.getTextInputValue('amount');
       if (kind === 'mbj') {
-        const { id, reply } = casino.bjStart(i.guildId, i.channelId, i.user.id, amount);
-        await i.reply({ ...payload(reply), allowedMentions: { parse: [] } });
-        const m = await i.fetchReply();
+        // the table is drawn first, so answer right away and fill the message in after
+        await i.deferReply();
+        const { id, reply } = await casino.bjStart(i.guildId, i.channelId, i.user.id, amount);
+        const m = await i.editReply({ ...payload(reply), allowedMentions: { parse: [] } });
         casino.setMessage(id, i.channelId, m.id);
         audit(`blackjack ${amount}`);
       } else if (kind === 'msu' && i.isFromMessage()) {
@@ -73,15 +74,17 @@ export async function onCasinoComponent(service: Service, i: ButtonInteraction |
       return;
     }
     if (kind === 'h' || kind === 's' || kind === 'd') {
-      await i.update(editPayload(casino.bjAction(Number(a), i.user.id, kind)));
+      await i.deferUpdate();
+      await i.editReply(editPayload(await casino.bjAction(Number(a), i.user.id, kind)));
       return;
     }
     if (kind === 'bja' || kind === 'sla') {
       // same bet again, on the same message; only the player who played it
       if (a !== i.user.id) throw new CasinoError('Open your own game with `$casino`.');
       if (kind === 'bja') {
-        const { id, reply } = casino.bjStart(i.guildId, i.channelId, i.user.id, b!);
-        await i.update(editPayload(reply));
+        await i.deferUpdate();
+        const { id, reply } = await casino.bjStart(i.guildId, i.channelId, i.user.id, b!);
+        await i.editReply(editPayload(reply));
         casino.setMessage(id, i.channelId, i.message.id);
         audit(`blackjack again ${b}`);
       } else {
@@ -95,6 +98,8 @@ export async function onCasinoComponent(service: Service, i: ButtonInteraction |
     if (!(e instanceof CasinoError)) log(`casino failed: ${(e as Error).stack}`);
     audit(i.customId, false, (e as Error).message);
     const r = { content: msg, flags: MessageFlags.Ephemeral } as const;
+    // a new game (bet box) answered with "thinking…" first: take that placeholder down again
+    if (i.isModalSubmit() && i.deferred && (parts[0] === 'mbj' || parts[0] === 'msl')) await i.deleteReply().catch(() => {});
     if (i.replied || i.deferred) await i.followUp(r).catch(() => {});
     else await i.reply(r).catch(() => {});
   }

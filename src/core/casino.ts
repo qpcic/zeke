@@ -1,5 +1,6 @@
 import type { AssetSource } from '../assets/ddragon.ts';
 import type { CasinoRow, Repo } from '../db/repo.ts';
+import { renderBlackjack } from '../render/image/blackjack.ts';
 import { renderSlots } from '../render/image/slots.ts';
 import { BLADE_LOCK, BLADE_SPINS, FULMINATION_STRIKES, evaluate, REELS, ROWS, type Grid, FREE_MULT, FREE_SPINS, JACKPOT_EVERY, TWILIGHT_MULT, JACKPOT_SCATTERS, lineName, MIN_BET, play, POT_SEED, POT_SHARE, RECIPE_PAY, SYM, SYMBOLS } from './slots.ts';
 import { parseAmount, START_POINTS } from './bets.ts';
@@ -37,9 +38,29 @@ export function handValue(cards: string[]): { total: number; soft: boolean } {
 const isBlackjack = (cards: string[]) => cards.length === 2 && handValue(cards).total === 21;
 
 export type BjResult = 'blackjack' | 'win' | 'dealer_bust' | 'push' | 'lose' | 'bust' | 'dealer_blackjack';
-export interface BjState { p: string[]; d: string[]; doubled?: boolean; result?: BjResult; auto?: boolean }
+export interface BjState {
+  p: string[]; d: string[]; doubled?: boolean; result?: BjResult; auto?: boolean;
+  /** Dark Seal stacks when the hand was settled, and how they changed (+1 / −3 / 0) */
+  seal?: number; sealChange?: number;
+}
 /** What a finished hand pays, as a multiple of the stake (the stake included). */
 export const BJ_PAYS: Record<BjResult, number> = { blackjack: 2.5, win: 2, dealer_bust: 2, push: 1, lose: 0, bust: 0, dealer_blackjack: 0 };
+
+/**
+ * Dark Seal (blackjack): every win is a stack, every loss takes SEAL_LOSS stacks (a push changes
+ * nothing). Each stack adds SEAL_STEP to what a win makes (the winnings, not the stake), up to
+ * SEAL_MAX stacks: ×2 winnings.
+ */
+export const SEAL_MAX = 10;
+export const SEAL_STEP = 0.1;
+export const SEAL_LOSS = 3;
+const WINS: BjResult[] = ['blackjack', 'win', 'dealer_bust'];
+const LOSSES: BjResult[] = ['lose', 'bust', 'dealer_blackjack'];
+/** What a settled hand pays (stake included) with this many Dark Seal stacks. */
+export function bjPayout(bet: number, result: BjResult, stacks: number): number {
+  const profit = bet * (BJ_PAYS[result] - 1);
+  return profit > 0 ? bet + Math.floor(profit * (1 + SEAL_STEP * Math.min(stacks, SEAL_MAX))) : Math.floor(bet * BJ_PAYS[result]);
+}
 
 export class Casino {
   constructor(
@@ -101,7 +122,7 @@ export class Casino {
         fields: [
           {
             name: '🃏 Blackjack',
-            value: 'Beat the dealer without going over 21. **Hit**, **Stand** or **Double** (one more card, twice the bet). Blackjack pays **3:2**, a win **2×**, a tie gets your bet back. The dealer stands on soft 17.',
+            value: `Beat the dealer without going over 21. **Hit**, **Stand** or **Double** (one more card, twice the bet). Blackjack pays **3:2**, a win **2×**, a tie gets your bet back. The dealer stands on soft 17.\n🩸 **Dark Seal**: every win is a stack, every loss takes ${SEAL_LOSS}. Each stack adds 10% to your winnings, up to ${SEAL_MAX} (×2). You have **${this.seal(userId)}**.`,
             inline: false,
           },
           {
@@ -340,20 +361,38 @@ export class Casino {
   }
 
   /** Deal a hand. Naturals settle at once (the dealer peeks). Returns the game id and the post. */
-  bjStart(guildId: string | null, channelId: string | null, userId: string, amountInput: string): { id: number; reply: Reply } {
+  /** A player's Dark Seal stacks (0–SEAL_MAX). */
+  seal(userId: string): number {
+    const n = Number(this.repo.getKv(`darkseal:${userId}`));
+    return Number.isFinite(n) ? Math.max(0, Math.min(SEAL_MAX, Math.floor(n))) : 0;
+  }
+
+  /** Pay out a finished hand with the player's Dark Seal bonus, then move their stacks. */
+  private settleHand(id: number, s: BjState): void {
+    const g = this.repo.casinoGet(id)!;
+    const before = this.seal(g.user_id);
+    const after = WINS.includes(s.result!) ? Math.min(SEAL_MAX, before + 1) : LOSSES.includes(s.result!) ? Math.max(0, before - SEAL_LOSS) : before;
+    s.seal = before;
+    s.sealChange = after - before;
+    if (this.repo.casinoSettle(id, JSON.stringify(s), bjPayout(g.bet, s.result!, before), this.now())) {
+      this.repo.setKv(`darkseal:${g.user_id}`, String(after));
+    }
+  }
+
+  async bjStart(guildId: string | null, channelId: string | null, userId: string, amountInput: string): Promise<{ id: number; reply: Reply }> {
     const bet = this.stake(userId, amountInput);
     const s: BjState = { p: [this.card(), this.card()], d: [this.card(), this.card()] };
     const id = this.repo.casinoStart({ kind: 'blackjack', guild_id: guildId, channel_id: channelId, user_id: userId, bet, state: JSON.stringify(s) }, START_POINTS, this.now());
     if (id === null) throw new CasinoError("You don't have that many points.");
     if (isBlackjack(s.p) || isBlackjack(s.d)) {
       s.result = isBlackjack(s.p) && isBlackjack(s.d) ? 'push' : isBlackjack(s.p) ? 'blackjack' : 'dealer_blackjack';
-      this.repo.casinoSettle(id, JSON.stringify(s), Math.floor(bet * BJ_PAYS[s.result]), this.now());
+      this.settleHand(id, s);
     }
-    return { id, reply: this.bjReply(this.repo.casinoGet(id)!) };
+    return { id, reply: await this.bjReply(this.repo.casinoGet(id)!) };
   }
 
   /** Hit, stand or double. Only the player can; finished hands don't move. */
-  bjAction(id: number, userId: string, action: 'h' | 's' | 'd'): Reply {
+  async bjAction(id: number, userId: string, action: 'h' | 's' | 'd'): Promise<Reply> {
     const g = this.repo.casinoGet(id);
     if (!g || g.kind !== 'blackjack') throw new CasinoError('That hand is gone.');
     if (g.user_id !== userId) throw new CasinoError("That's not your hand. Open your own with `$casino`.");
@@ -372,7 +411,7 @@ export class Casino {
     } else {
       this.finish(id, s);
     }
-    return this.bjReply(this.repo.casinoGet(id)!);
+    return await this.bjReply(this.repo.casinoGet(id)!);
   }
 
   /** The dealer plays (unless the player bust), then the hand is paid. */
@@ -384,27 +423,55 @@ export class Casino {
       const dealer = handValue(s.d).total;
       s.result = dealer > 21 ? 'dealer_bust' : me > dealer ? 'win' : me === dealer ? 'push' : 'lose';
     }
-    const bet = this.repo.casinoGet(id)!.bet;
-    this.repo.casinoSettle(id, JSON.stringify(s), Math.floor(bet * BJ_PAYS[s.result]), this.now());
+    this.settleHand(id, s);
   }
 
-  bjReply(g: CasinoRow): Reply {
+  async bjReply(g: CasinoRow): Promise<Reply> {
     const s = JSON.parse(g.state) as BjState;
     const done = g.status === 'done';
     const fmt = (n: number) => n.toLocaleString('en-US');
-    const show = (cards: string[]) => cards.map((c) => `\`${cardText(c)}\``).join(' ');
-    const val = (cards: string[]) => { const v = handValue(cards); return `**${v.total}**${v.soft && v.total < 21 ? ' (soft)' : ''}`; };
-    const dealer = done ? `${show(s.d)} · ${val(s.d)}` : `${show(s.d.slice(0, 1))} \`??\``;
+    const valText = (cards: string[]) => { const v = handValue(cards); return `${v.total}${v.soft && v.total < 21 ? ' SOFT' : ''}`; };
     const net = (g.payout ?? 0) - g.bet;
+    const bonus = done && net > 0 && (s.seal ?? 0) > 0 ? ` (Dark Seal +${(s.seal ?? 0) * 10}%)` : '';
     const result: Record<BjResult, string> = {
-      blackjack: `🂡 **Blackjack!** Pays 3:2: **+${fmt(net)}**`,
-      win: `✅ You win: **+${fmt(net)}**`,
-      dealer_bust: `✅ Dealer busts: **+${fmt(net)}**`,
+      blackjack: `🂡 **Blackjack!** Won **${fmt(g.payout ?? 0)}**${bonus}`,
+      win: `✅ You win: won **${fmt(g.payout ?? 0)}**${bonus}`,
+      dealer_bust: `✅ Dealer busts: won **${fmt(g.payout ?? 0)}**${bonus}`,
       push: `↩️ Push: your ${fmt(g.bet)} back`,
       lose: `❌ Dealer wins: −${fmt(g.bet)}`,
       bust: `💥 Bust: −${fmt(g.bet)}`,
       dealer_blackjack: `❌ Dealer has blackjack: −${fmt(g.bet)}`,
     };
+    const banner: Record<BjResult, { text: string; mood: 'win' | 'push' | 'lose' | 'blackjack' }> = {
+      blackjack: { text: `BLACKJACK · +${fmt(net)}`, mood: 'blackjack' },
+      win: { text: `YOU WIN · +${fmt(net)}`, mood: 'win' },
+      dealer_bust: { text: `DEALER BUSTS · +${fmt(net)}`, mood: 'win' },
+      push: { text: 'PUSH', mood: 'push' },
+      lose: { text: 'DEALER WINS', mood: 'lose' },
+      bust: { text: 'BUST', mood: 'lose' },
+      dealer_blackjack: { text: 'DEALER BLACKJACK', mood: 'lose' },
+    };
+    // Dark Seal: what the hand was played with, and (when done) how it moved
+    const stacksNow = this.seal(g.user_id);
+    const seal = done ? { stacks: (s.seal ?? 0) + (s.sealChange ?? 0), max: SEAL_MAX, change: s.sealChange ?? 0 } : { stacks: stacksNow, max: SEAL_MAX, change: null };
+    const png = await renderBlackjack({
+      dealer: s.d,
+      player: s.p,
+      hideHole: !done,
+      dealerLabel: done ? `DEALER · ${valText(s.d)}` : 'DEALER',
+      playerLabel: `YOU · ${valText(s.p)}${s.doubled ? ' · DOUBLED' : ''}`,
+      banner: done && s.result ? banner[s.result] : null,
+      seal,
+    }).catch((e) => {
+      this.log(`casino: blackjack image failed: ${(e as Error).message}`);
+      return null;
+    });
+    // text fallback only when the picture fails
+    const show = (cards: string[]) => cards.map((c) => `\`${cardText(c)}\``).join(' ');
+    const textHands = png ? '' : `Dealer: ${done ? show(s.d) : `${show(s.d.slice(0, 1))} \`??\``} · You: ${show(s.p)} (${valText(s.p)})`;
+    const sealLine = done && s.sealChange
+      ? `🩸 Dark Seal ${s.sealChange > 0 ? `+${s.sealChange}` : s.sealChange} → **${seal.stacks}/${SEAL_MAX}** stacks (wins +${seal.stacks * 10}%)`
+      : !done ? `🩸 Dark Seal **${stacksNow}/${SEAL_MAX}**: a win here pays +${stacksNow * 10}%` : '';
     const canDouble = !done && s.p.length === 2 && !s.doubled && this.balance(g.user_id) >= g.bet;
     return {
       embed: {
@@ -413,15 +480,15 @@ export class Casino {
         description: [
           `<@${g.user_id}> bet **${fmt(g.bet)}**`,
           done && s.result ? `${result[s.result]}${s.auto ? ' *(stood after 10 min idle)*' : ''}` : '',
+          textHands,
+          sealLine,
           done ? `-# ${fmt(this.balance(g.user_id))} points left` : '',
         ].filter(Boolean).join('\n'),
-        fields: [
-          { name: 'Dealer', value: dealer, inline: true },
-          { name: 'You', value: `${show(s.p)} · ${val(s.p)}`, inline: true },
-        ],
-        footer: { text: done ? "Points aren't real" : 'Dealer stands on soft 17 · blackjack pays 3:2' },
+        ...(png ? { image: { url: 'attachment://blackjack.png' } } : {}),
+        footer: { text: done ? "Points aren't real" : `Dealer stands on soft 17 · blackjack pays 3:2 · Dark Seal: win +1, loss −${SEAL_LOSS}` },
       },
-      files: [],
+      files: png ? [{ name: 'blackjack.png', data: png }] : [],
+      clearAttachments: true,
       components: done
         ? [this.againRow('bja', g.user_id, Math.round(s.doubled ? g.bet / 2 : g.bet), '🃏 Deal again')]
         : [{
@@ -447,7 +514,7 @@ export class Casino {
       s.auto = true;
       this.finish(g.id, s);
       if (this.poster && g.channel_id && g.message_id) {
-        await this.poster.edit(g.channel_id, g.message_id, this.bjReply(this.repo.casinoGet(g.id)!)).catch((e) =>
+        await this.poster.edit(g.channel_id, g.message_id, await this.bjReply(this.repo.casinoGet(g.id)!)).catch((e) =>
           this.log(`casino: could not update hand ${g.id}: ${(e as Error).message}`));
       }
     }
