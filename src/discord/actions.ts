@@ -161,7 +161,7 @@ export function helpEmbed(p: string): Embed {
         value: [
           `${c('profile')} rank, ladder spot, top champions${a('p')}`,
           `${c('recent')} latest game, across all your accounts${a('rs')}`,
-          `${c('live')} the game you're in right now: teams, ranks, runes${a('lg')}`,
+          `${c('live')} the game you're in right now: teams, ranks, runes, and a build vs the enemy team${a('lg')}`,
           `${c('daily [24h]')} today, or the past 24 hours${a('d')}`,
           `${c('weekly')} the past 7 days${a('w')}`,
           `${c('graph [games]')} LP graph${a('g')} · ${c('graph @a @b')} or ${c('graph kitten, mapet')} LP race on one chart`,

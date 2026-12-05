@@ -48,6 +48,8 @@ export interface StaticData {
   championsById: Map<string, ChampionInfo>; // by id ("MonkeyKing")
   spells: Map<number, string>; // key -> image file ("SummonerFlash.png")
   perks: Map<number, string>; // perk or style id -> icon path
+  /** item id -> name (optional: older caches / fakes may not have it) */
+  items?: Map<number, string>;
 }
 
 export interface AssetSource {
@@ -125,10 +127,12 @@ export class DDragon implements AssetSource {
     type ChampJson = { data: Record<string, { id: string; key: string; name: string; image: { full: string }; tags?: string[] }> };
     type SpellJson = { data: Record<string, { key: string; image: { full: string } }> };
     type RuneJson = { id: number; icon: string; slots: { runes: { id: number; icon: string }[] }[] }[];
-    const [champs, spells, runes] = await Promise.all([
+    type ItemJson = { data: Record<string, { name: string }> };
+    const [champs, spells, runes, items] = await Promise.all([
       this.getJson<ChampJson>(`${DD}/cdn/${v}/data/en_US/champion.json`, `${v}/champion.json`),
       this.getJson<SpellJson>(`${DD}/cdn/${v}/data/en_US/summoner.json`, `${v}/summoner.json`),
       this.getJson<RuneJson>(`${DD}/cdn/${v}/data/en_US/runesReforged.json`, `${v}/runesReforged.json`),
+      this.getJson<ItemJson>(`${DD}/cdn/${v}/data/en_US/item.json`, `${v}/item.json`),
     ]);
     if (!champs) return null;
     const sd: StaticData = { version: v, champions: new Map(), championsById: new Map(), spells: new Map(), perks: new Map() };
@@ -138,6 +142,7 @@ export class DDragon implements AssetSource {
       sd.championsById.set(info.id, info);
     }
     for (const s of Object.values(spells?.data ?? {})) sd.spells.set(Number(s.key), s.image.full);
+    sd.items = new Map(Object.entries(items?.data ?? {}).map(([id, it]) => [Number(id), it.name]));
     for (const style of runes ?? []) {
       sd.perks.set(style.id, style.icon);
       for (const slot of style.slots) for (const r of slot.runes) sd.perks.set(r.id, r.icon);

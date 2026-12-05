@@ -43,6 +43,9 @@ import { QUEUE_LABEL } from '../riot/types.ts';
 import { analyze as analyzeGames, gameLine, type ChampClass, type ClassOf } from './analyze.ts';
 import { CoachBudget, type Coach } from './coach.ts';
 import { buildAnalyzeEmbed } from '../render/analyzeEmbed.ts';
+import { OpggClient, OPGG_POSITION, type OpggSource } from '../riot/opgg.ts';
+import { enemyProfile, kindOf, swaps, type BuildChamp } from './build.ts';
+import { buildButtonRow, buildLiveBuildEmbed } from '../render/buildEmbed.ts';
 import type { Tracker } from './tracker.ts';
 
 export class UserError extends Error {}
@@ -181,6 +184,15 @@ export class Service {
   /** $analyze AI notes; null = stats only. Set by bootstrap when ANTHROPIC_API_KEY is set. */
   coach: Coach | null = null;
   coachBudget = new CoachBudget(100);
+  /** Champion builds for $live → Build (tests swap in a fake). */
+  private opggImpl: OpggSource | null = null;
+  get opgg(): OpggSource {
+    this.opggImpl ??= new OpggClient({ log: this.log, now: this.now });
+    return this.opggImpl;
+  }
+  set opgg(v: OpggSource) {
+    this.opggImpl = v;
+  }
   get casino(): Casino {
     this.casinoImpl ??= new Casino(this.repo, this.now, this.log, this.assets, () => this.casinoRng());
     return this.casinoImpl;
@@ -1400,7 +1412,61 @@ export class Service {
         footer: { text: `${player.game_name}#${player.tag_line} · ${PLATFORM_LABEL[player.platform]}` },
       },
       files: [{ name: 'live.png', data: png }],
-      components: [linkButtonRow(liveGameLinks(player.platform, player.game_name, player.tag_line))],
+      components: [
+        linkButtonRow(liveGameLinks(player.platform, player.game_name, player.tag_line)),
+        ...(g.mapId === 11 ? [buildButtonRow(player.platform, player.puuid)] : []),
+      ],
+    };
+  }
+
+  /**
+   * $live → Build: the usual build (OP.GG) for a champion in this live game, plus swaps against
+   * the enemy team. Shown for the clicker when one of their linked accounts is in the game,
+   * else for the player $live was run on.
+   */
+  async liveBuild(platform: Platform, puuid: string, viewerPuuids: string[] = []): Promise<Reply> {
+    const known = this.repo.getPlayer(puuid);
+    const g = known
+      ? await this.fresh(known, (p) => this.riot.getActiveGame(p.platform, p.puuid))
+      : await this.riot.getActiveGame(platform, puuid);
+    if (!g) throw new UserError('That game is over (or nobody in it is in a game right now).');
+    if (g.mapId !== 11) throw new UserError("Builds are only for Summoner's Rift games.");
+    const me = g.participants.find((p) => p.puuid && viewerPuuids.includes(p.puuid)) ?? g.participants.find((p) => p.puuid === (known?.puuid ?? puuid));
+    if (!me) throw new UserError("Couldn't find that player in the game anymore.");
+    const sd = this.assets ? await this.assets.staticData('').catch(() => null) : null;
+    if (!sd) throw new UserError("Champion data isn't available right now, try again in a minute.");
+
+    const champ = (id: number): BuildChamp => {
+      const c = sd.champions.get(id);
+      return { id: c?.id ?? String(id), name: c?.name ?? `Champion ${id}`, tags: c?.tags ?? [] };
+    };
+    // roles: same guess as the /live image (stored games + Smite)
+    const counts = this.roleCountsNow();
+    const roleOf = new Map<string, string | null>();
+    for (const team of [100, 200]) {
+      const ps = g.participants.filter((p) => p.teamId === team);
+      const roles = assignRoles(ps.map((p) => ({ championId: p.championId, spells: [p.spell1Id, p.spell2Id] })), counts);
+      ps.forEach((p, i) => roleOf.set(`${team}:${p.championId}`, roles[i] ?? null));
+    }
+    const role = roleOf.get(`${me.teamId}:${me.championId}`) ?? null;
+    const enemies = g.participants.filter((p) => p.teamId !== me.teamId);
+    const opp = role ? enemies.find((p) => roleOf.get(`${p.teamId}:${p.championId}`) === role) ?? null : null;
+
+    const mine = champ(me.championId);
+    const build = role ? await this.opgg.build(mine.name, OPGG_POSITION[role]!, opp?.championId ?? null).catch(() => null) : null;
+    const kind = kindOf(mine, build?.damageType ?? null);
+    const profile = enemyProfile(enemies.map((p) => champ(p.championId)));
+    const who = me.riotId || (me.puuid ? this.repo.getPlayer(me.puuid)?.game_name : null) || null;
+    return {
+      embed: buildLiveBuildEmbed({
+        player: who, champion: mine, role, kind, build, profile,
+        swaps: swaps(kind, profile, role === 'BOTTOM'),
+        laneOpponent: opp ? champ(opp.championId) : null,
+        itemName: (id) => sd.items?.get(id) ?? `Item ${id}`,
+        tier: this.opgg instanceof OpggClient ? this.opgg.tier : null,
+        thumbnail: this.assets!.championUrl(sd, me.championId, mine.id),
+      }),
+      files: [],
     };
   }
 
@@ -1451,11 +1517,14 @@ export class Service {
 
   /** Champion → role counts from stored games, rebuilt at most hourly (one SQL query, no API calls). */
   private roleCountsCache: { at: number; counts: RoleCounts } | null = null;
-  private sortByRole(players: LivePlayer[]): LivePlayer[] {
+  private roleCountsNow(): RoleCounts {
     if (!this.roleCountsCache || this.now() - this.roleCountsCache.at > 3_600_000) {
       this.roleCountsCache = { at: this.now(), counts: roleCounts(this.repo.championRoleCounts()) };
     }
-    const counts = this.roleCountsCache.counts;
+    return this.roleCountsCache.counts;
+  }
+  private sortByRole(players: LivePlayer[]): LivePlayer[] {
+    const counts = this.roleCountsNow();
     const out: LivePlayer[] = [];
     for (const team of [100, 200]) {
       const ps = players.filter((p) => p.teamId === team);
