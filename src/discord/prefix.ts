@@ -30,6 +30,7 @@ const ALIASES: Record<string, CommandName> = {
   mmr: 'mmr', lobby: 'mmr', lobbies: 'mmr', elo: 'mmr',
   rivals: 'rivals', rival: 'rivals', vs: 'rivals', h2h: 'rivals',
   champ: 'champ', c: 'champ', champion: 'champ',
+  analyze: 'analyze', analyse: 'analyze', an: 'analyze', analysis: 'analyze', coach: 'analyze', review: 'analyze',
   log: 'log', gamelog: 'log',
   bets: 'bets', betting: 'bets',
   bet: 'betinfo', betinfo: 'betinfo', bethelp: 'betinfo',
@@ -138,7 +139,7 @@ export function parsePrefix(
   }
 
   // Queue is always the LAST argument ("$daily @friend flex", "$lb week flex"); default Solo/Duo.
-  if (name === 'recent' || name === 'graph' || name === 'daily' || name === 'weekly' || name === 'leaderboard' || name === 'mode' || name === 'ladder' || name === 'champ' || name === 'roles' || name === 'mmr') {
+  if (name === 'recent' || name === 'graph' || name === 'daily' || name === 'weekly' || name === 'leaderboard' || name === 'mode' || name === 'ladder' || name === 'champ' || name === 'roles' || name === 'mmr' || name === 'analyze') {
     const last = words[words.length - 1]?.toLowerCase();
     if (last && last in QUEUE_WORDS) {
       req.queue = QUEUE_WORDS[last];
@@ -178,7 +179,7 @@ export function parsePrefix(
   }
 
   // Target lookups: "$graph ferks kitten#retro eune flex 30"
-  if (name === 'recent' || name === 'live' || name === 'graph' || name === 'daily' || name === 'weekly' || name === 'profile' || name === 'champ' || name === 'peak' || name === 'duo' || name === 'rivals' || name === 'roles' || name === 'mmr') {
+  if (name === 'recent' || name === 'live' || name === 'graph' || name === 'daily' || name === 'weekly' || name === 'profile' || name === 'champ' || name === 'peak' || name === 'duo' || name === 'rivals' || name === 'roles' || name === 'mmr' || name === 'analyze') {
     const ex = extractRiotId(words);
     if (ex.riotId) {
       req.riotId = ex.riotId;

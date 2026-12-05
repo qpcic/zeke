@@ -40,6 +40,9 @@ import { rankAt as rankAtAbs } from '../render/image/lpGraph.ts';
 import { renderRoles, ROLE_ORDER, type RoleChamp, type RoleRow } from '../render/image/roles.ts';
 import { pointsFromHistory, renderLpGraph } from '../render/image/lpGraph.ts';
 import { QUEUE_LABEL } from '../riot/types.ts';
+import { analyze as analyzeGames, gameLine, type ChampClass, type ClassOf } from './analyze.ts';
+import { CoachBudget, type Coach } from './coach.ts';
+import { buildAnalyzeEmbed } from '../render/analyzeEmbed.ts';
 import type { Tracker } from './tracker.ts';
 
 export class UserError extends Error {}
@@ -63,6 +66,8 @@ export const MAX_LINKS = 10;
 /** /champ looks at this many recent ranked games. */
 export const CHAMP_SAMPLE = 50;
 export const ROLES_SAMPLE = 50;
+/** $analyze looks at this many recent games (Solo/Duo unless a queue is named). */
+export const ANALYZE_SAMPLE = 50;
 /** New (uncached) games one /roles may download. */
 export const ROLES_NEW_MAX = 20;
 const roleName = (r: string) => ({ TOP: 'Top', JUNGLE: 'Jungle', MIDDLE: 'Mid', BOTTOM: 'Bot', UTILITY: 'Support' } as Record<string, string>)[r] ?? r;
@@ -173,6 +178,9 @@ export class Service {
   /** $casino: blackjack and slots for bet points. */
   private casinoImpl: Casino | null = null;
   casinoRng: () => number = Math.random;
+  /** $analyze AI notes; null = stats only. Set by bootstrap when ANTHROPIC_API_KEY is set. */
+  coach: Coach | null = null;
+  coachBudget = new CoachBudget(100);
   get casino(): Casino {
     this.casinoImpl ??= new Casino(this.repo, this.now, this.log, this.assets, () => this.casinoRng());
     return this.casinoImpl;
@@ -613,6 +621,64 @@ export class Service {
         footer: { text: `Mostly ${roleName(top.role)} (${Math.round((top.games / mine.length) * 100)}%)${fetched >= ROLES_NEW_MAX ? ' · some older games not loaded yet' : ''}` },
       },
       files: [{ name: 'roles.png', data: png }],
+    };
+  }
+
+  /**
+   * $analyze: strengths, weaknesses, champion pool and team / enemy comps over the last
+   * ANALYZE_SAMPLE games (Solo/Duo by default), plus AI notes when a coach is configured.
+   */
+  async analyze(player: PlayerRow, queueId: number = SOLO): Promise<Reply> {
+    return this.fresh(player, (p) => this.analyzeImpl(p, queueId));
+  }
+
+  private async analyzeImpl(player: PlayerRow, queueId: number): Promise<Reply> {
+    const q = await this.resolveQueue(queueId, player);
+    const ids = await this.riot.getMatchIds(player.platform, player.puuid, { count: ANALYZE_SAMPLE, queue: q });
+    let fetched = 0;
+    const matches = (await Promise.all(ids.map(async (id) => {
+      const cached = this.repo.getCachedMatch(id);
+      if (cached) return cached;
+      const m = await this.riot.getMatch(player.platform, id).catch(() => null);
+      if (m) {
+        this.repo.cacheMatch(m);
+        fetched++;
+      }
+      return m;
+    }))).filter((m): m is MatchDto => !!m);
+    if (fetched) this.log(`analyze: fetched ${fetched} matches for ${player.game_name}#${player.tag_line}`);
+    const games = matches
+      .map((m) => ({ m, me: m.info.participants.find((x) => x.puuid === player.puuid) }))
+      .filter((x): x is { m: MatchDto; me: ParticipantDto } => !!x.me && !x.me.gameEndedInEarlySurrender && x.m.info.gameDuration > 300)
+      .sort((a, b) => b.m.info.gameStartTimestamp - a.m.info.gameStartTimestamp);
+    const name = `${player.game_name}#${player.tag_line}`;
+    if (games.length < 5) throw new UserError(`**${name}** has only ${games.length} recent ${queueName(q)} game${games.length === 1 ? '' : 's'}; play a few more for an analysis.`);
+
+    const sd = this.assets ? await this.assets.staticData(games[0]!.m.info.gameVersion).catch(() => null) : null;
+    const known = new Set<string>(['Assassin', 'Fighter', 'Mage', 'Marksman', 'Support', 'Tank']);
+    const classOf: ClassOf = (id) => {
+      const t = sd?.champions.get(id)?.tags?.[0];
+      return t && known.has(t) ? (t as ChampClass) : null;
+    };
+    const analysis = analyzeGames(games, classOf);
+
+    let notes: string | null = null;
+    let notesNote: string | undefined;
+    if (this.coach) {
+      const key = `${player.puuid}:${q}:${games[0]!.m.metadata.matchId}:${games.length}`;
+      notes = this.coachBudget.cached(key) ?? null;
+      if (!notes && this.coachBudget.take()) {
+        notes = await this.coach.notes({ player: name, queue: queueName(q), analysis, games: games.map((g) => gameLine(g, classOf)) });
+        if (notes) this.coachBudget.store(key, notes);
+        else notesNote = 'AI notes unavailable right now';
+      } else if (!notes) notesNote = 'AI notes are at today\'s limit';
+      if (notes) notesNote ??= 'notes by Claude, from the stats above';
+    }
+
+    return {
+      embed: buildAnalyzeEmbed({ player: name, queue: queueName(q), analysis, notes, notesNote, fetched }),
+      files: [],
+      components: [linkButtonRow(profileLinks(player.platform, player.game_name, player.tag_line))],
     };
   }
 

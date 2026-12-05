@@ -34,7 +34,14 @@ export const STAT_SHARD_ICONS: Record<number, string> = {
   5013: 'StatModsTenacityIcon.png',
 };
 
-export interface ChampionInfo { id: string; key: number; name: string; image: string }
+export interface ChampionInfo {
+  id: string;
+  key: number;
+  name: string;
+  image: string;
+  /** Data Dragon classes, main one first: Assassin, Fighter, Mage, Marksman, Support, Tank. */
+  tags?: string[];
+}
 export interface StaticData {
   version: string;
   champions: Map<number, ChampionInfo>; // by numeric key (= participant.championId)
@@ -115,7 +122,7 @@ export class DDragon implements AssetSource {
   private async loadStatic(gameVersion: string): Promise<StaticData | null> {
     const v = await this.resolveVersion(gameVersion);
     if (!v) return null;
-    type ChampJson = { data: Record<string, { id: string; key: string; name: string; image: { full: string } }> };
+    type ChampJson = { data: Record<string, { id: string; key: string; name: string; image: { full: string }; tags?: string[] }> };
     type SpellJson = { data: Record<string, { key: string; image: { full: string } }> };
     type RuneJson = { id: number; icon: string; slots: { runes: { id: number; icon: string }[] }[] }[];
     const [champs, spells, runes] = await Promise.all([
@@ -126,7 +133,7 @@ export class DDragon implements AssetSource {
     if (!champs) return null;
     const sd: StaticData = { version: v, champions: new Map(), championsById: new Map(), spells: new Map(), perks: new Map() };
     for (const c of Object.values(champs.data)) {
-      const info = { id: c.id, key: Number(c.key), name: c.name, image: c.image.full };
+      const info = { id: c.id, key: Number(c.key), name: c.name, image: c.image.full, tags: c.tags ?? [] };
       sd.champions.set(info.key, info);
       sd.championsById.set(info.id, info);
     }

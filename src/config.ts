@@ -40,6 +40,11 @@ export const config = {
   ownerId: process.env.OWNER_ID ?? '',
   /** Message prefix for text commands ("$recent"). Empty string disables (and drops the Message Content intent). */
   prefix: process.env.PREFIX ?? '$',
+  /** $analyze AI notes (Claude). Empty = stats only. */
+  anthropicApiKey: process.env.ANTHROPIC_API_KEY ?? '',
+  analyzeModel: process.env.ANALYZE_MODEL || 'claude-sonnet-5-5',
+  /** Max AI-written $analyze notes per UTC day (0 = no limit). Repeats for the same games are cached and free. */
+  analyzeDailyLimit: num('ANALYZE_DAILY_LIMIT', 100),
   /** Also render every resolved game to terminal + previews/ (debugging). */
   previewGames: process.env.PREVIEW_GAMES === '1',
 } as const;

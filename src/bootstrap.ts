@@ -9,6 +9,7 @@ import type { Sink } from './sinks/sink.ts';
 import { TerminalSink } from './sinks/terminalSink.ts';
 import { DDragon, type AssetSource } from './assets/ddragon.ts';
 import { dirname, join } from 'node:path';
+import { AnthropicCoach, CoachBudget } from './core/coach.ts';
 
 export const log = (msg: string) => {
   health.noteLog(msg);
@@ -31,5 +32,10 @@ export function bootstrap(overrides: { riot?: Partial<RiotClientOptions>; sink?:
   });
   const sink = overrides.sink ?? new TerminalSink(config.previewDir);
   const service = new Service(repo, riot, tracker, sink, config.defaultTz, log, overrides.now, assets, config.defaultRegion);
+  // $analyze AI notes: only with a key, and never in tests (they pass their own riot overrides)
+  if (config.anthropicApiKey && !overrides.riot) {
+    service.coach = new AnthropicCoach({ apiKey: config.anthropicApiKey, model: config.analyzeModel, log });
+    service.coachBudget = new CoachBudget(config.analyzeDailyLimit, overrides.now);
+  }
   return { db, repo, riot, tracker, sink, service, assets };
 }
