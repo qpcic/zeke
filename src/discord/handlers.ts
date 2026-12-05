@@ -21,6 +21,8 @@ import { onBetComponent } from './betComponents.ts';
 import { onCasinoComponent } from './casinoComponents.ts';
 import { CASINO_PREFIX } from '../core/casino.ts';
 import { GLOG_PREFIX, RECAP_PREFIX } from './recapPanel.ts';
+import { BUILD_PREFIX } from '../render/buildEmbed.ts';
+import { onBuildComponent } from './buildComponents.ts';
 
 export const payload = (r: Reply) => ({
   embeds: [r.embed],
@@ -109,6 +111,10 @@ export function createInteractionHandler(service: Service, log: (m: string) => v
   return async function handle(i: Interaction) {
     if (i.isAutocomplete()) {
       await onAutocomplete(i).catch((e) => log(`autocomplete failed: ${(e as Error).message}`));
+      return;
+    }
+    if (i.isButton() && i.customId.startsWith(BUILD_PREFIX)) {
+      await onBuildComponent(service, i, log, cmdLog);
       return;
     }
     if ((i.isButton() || i.isStringSelectMenu() || i.isModalSubmit()) && i.customId.startsWith(LINK_PREFIX)) {
