@@ -204,6 +204,14 @@ export class Service {
   betChannel(guildId: string): string | null {
     return this.repo.getGuild(guildId)?.bet_channel_id ?? null;
   }
+  /** $casino channel: blackjack and slots only start there (null = anywhere). */
+  setCasinoChannel(guildId: string, channelId: string | null) {
+    this.repo.ensureGuild(guildId, this.defaultTz);
+    this.repo.setCasinoChannel(guildId, channelId);
+  }
+  casinoChannel(guildId: string): string | null {
+    return this.repo.getGuild(guildId)?.casino_channel_id ?? null;
+  }
 
   setLogPoster(poster: LogPoster | null, gameLogChannelId?: string) {
     this.logPoster = poster;
@@ -2192,8 +2200,9 @@ export class Service {
           { name: 'Timezone', value: g.timezone, inline: true },
           { name: 'Daily recap', value: `${ch(g.recap_channel_id)}${g.recap_channel_id ? ` · 00:${String(RECAP_DELAY_MS / 60_000).padStart(2, '0')} daily, weekly on Mondays` : ''}`, inline: false },
           { name: 'Game log', value: `${ch(g.log_channel_id)}${g.log_channel_id ? ' · every game of the tracked accounts' : ''}`, inline: false },
+          { name: 'Casino', value: g.casino_channel_id ? `<#${g.casino_channel_id}> only` : 'Any channel', inline: false },
         ],
-        footer: { text: 'Change with /recap and /log (Manage Server) · accounts with /track' },
+        footer: { text: 'Change with /recap, /log and /casino channel (Manage Server) · accounts with /track' },
       },
       files: [],
     };

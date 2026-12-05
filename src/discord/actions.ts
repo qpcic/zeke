@@ -23,6 +23,8 @@ export interface CommandRequest {
   targetIsBot?: boolean;
   /** /casino view: the lobby (default) or everyone's stats */
   casinoView?: 'stats';
+  /** Channel the command was typed in (the casino channel check). */
+  inChannelId?: string | null;
   /** /pay amount: "500", "1k", "half", "all" */
   amount?: string;
   guildId: string | null;
@@ -185,7 +187,7 @@ export function helpEmbed(p: string): Embed {
           `${c('track add|remove|list')} accounts on the leaderboard (Manage Server)`,
           `${c('recap')} daily leaderboards every midnight, weekly on Mondays (Manage Server)`,
           `${c('log')} post every new game of the tracked accounts to a channel (Manage Server)`,
-          `${c('bet')} how bets work · ${c('bets #channel')} turn them on (Manage Server) · ${c('points')} your balance · ${c('pay @user 500')} send points · ${c('casino')} blackjack and slots · ${c('bethistory')} your bets`,
+          `${c('bet')} how bets work · ${c('bets #channel')} turn them on (Manage Server) · ${c('points')} your balance · ${c('pay @user 500')} send points · ${c('casino')} blackjack and slots (${c('casino #channel')} locks it to one channel, Manage Server) · ${c('bethistory')} your bets`,
           `${c('server')} tracked accounts and this server's recap / game log channels`,
         ].join('\n'),
       },
@@ -336,10 +338,24 @@ export async function runCommand(service: Service, req: CommandRequest): Promise
       return only(info('🎲 Bets', `Bets will be posted in <#${req.channelId}> when a tracked player starts a ranked game. Everyone starts with 1000 points; a win pays 2x.`));
     }
 
-    case 'casino':
+    case 'casino': {
       if (req.casinoView === 'stats') return service.casino.statsReply(p);
-      needGuild();
+      const g = needGuild();
+      // set / clear the casino channel (Manage Server)
+      if (req.channelId || req.off) {
+        if (!req.canManageGuild) throw new UserError('You need the **Manage Server** permission to pick the casino channel.');
+        service.setCasinoChannel(g, req.off ? null : req.channelId!);
+        const undo = p === '/' ? '/casino anywhere:True' : `${p}casino anywhere`;
+        return only(info(
+          req.off ? 'Casino open everywhere' : 'Casino channel set',
+          req.off ? `Blackjack and slots now work in any channel. Lock them to one with \`${p}casino #channel\`.`
+            : `Blackjack and slots now only work in <#${req.channelId}>. Hands already being played elsewhere can still be finished. Undo with \`${undo}\`.`,
+          COLORS.win));
+      }
+      const casinoCh = service.casinoChannel(g);
+      if (casinoCh && req.inChannelId && req.inChannelId !== casinoCh) throw new UserError(`The casino is only open in <#${casinoCh}>.`);
       return service.casino.lobby(req.callerId, p, req.guildId);
+    }
     case 'pay':
       try {
         return service.bets.pay(needGuild(), req.callerId, req.targetUserId, req.amount, req.targetIsBot, p);

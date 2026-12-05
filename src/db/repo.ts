@@ -5,6 +5,7 @@ import type { MatchDto } from '../riot/types.ts';
 export interface GuildRow {
   guild_id: string; log_channel_id: string | null; timezone: string; created_at: number;
   recap_channel_id: string | null; recap_posted_to: number; bet_channel_id?: string | null;
+  casino_channel_id?: string | null;
 }
 export interface BetRoundRow {
   id: number; guild_id: string; match_id: string; puuid: string; team_id: number; queue_id: number;
@@ -55,6 +56,9 @@ export class Repo {
   }
   setBetChannel(guildId: string, channelId: string | null) {
     this.db.prepare('UPDATE guilds SET bet_channel_id = ? WHERE guild_id = ?').run(channelId, guildId);
+  }
+  setCasinoChannel(guildId: string, channelId: string | null) {
+    this.db.prepare('UPDATE guilds SET casino_channel_id = ? WHERE guild_id = ?').run(channelId, guildId);
   }
 
   // ---- bets ----
