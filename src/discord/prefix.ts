@@ -126,8 +126,12 @@ export function parsePrefix(
   let words = rest.filter(Boolean);
 
   // "$casino stats" (also "$casino jackpot", "$casino top")
+  // "$casino #channel" locks it to a channel, "$casino anywhere" undoes that (Manage Server)
   if (name === 'casino') {
     if (/^(stats?|jackpots?|jp|top|leaderboard|lb)$/i.test(words[0] ?? '')) req.casinoView = 'stats';
+    const ch = ctx.mentionedChannelId ?? /^<#(\d+)>$/.exec(words[0] ?? '')?.[1];
+    if (ch) req.channelId = ch;
+    else if (/^(anywhere|everywhere|all|unlock|off)$/i.test(words[0] ?? '')) req.off = true;
     return req;
   }
 
@@ -602,6 +606,7 @@ export function createPrefixHandler(
     if (!req) return;
     if (req.name === 'pay' && req.targetUserId) req.targetIsBot = msg.mentions.users.get(req.targetUserId)?.bot ?? false;
     req.guildName = msg.guild?.name;
+    req.inChannelId = msg.channelId;
     req.serverCount = msg.client.guilds.cache.size;
 
     const now = Date.now();

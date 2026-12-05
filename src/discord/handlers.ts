@@ -1,6 +1,7 @@
 import {
   AttachmentBuilder,
   MessageFlags,
+  PermissionFlagsBits,
   type AutocompleteInteraction,
   type ChatInputCommandInteraction,
   type Interaction,
@@ -63,8 +64,10 @@ function toRequest(i: ChatInputCommandInteraction): CommandRequest {
     riotIds: i.commandName === 'scout'
       ? [o.getString('riot_id'), o.getString('player_2'), o.getString('player_3'), o.getString('player_4'), o.getString('player_5')].filter((x): x is string => !!x)
       : undefined,
-    // Discord enforces default_member_permissions (Manage Server) on /track itself.
-    canManageGuild: true,
+    // Discord enforces default_member_permissions (Manage Server) on /track itself; /casino is for
+    // everyone, so its channel setting checks the member's permissions here.
+    canManageGuild: i.commandName === 'casino' ? !!i.memberPermissions?.has(PermissionFlagsBits.ManageGuild) : true,
+    inChannelId: i.channelId,
     style: '/',
     region: o.getString('region') ?? undefined,
     riotId: o.getString('riot_id') ?? undefined,
@@ -79,8 +82,9 @@ function toRequest(i: ChatInputCommandInteraction): CommandRequest {
       : undefined,
     compareWithTarget: i.commandName === 'graph' ? true : undefined,
     days: i.commandName === 'graph' ? o.getInteger('days') ?? undefined : undefined,
-    channelId: ['recap', 'log', 'bets'].includes(i.commandName) ? o.getChannel('channel')?.id : undefined,
-    off: ['recap', 'log', 'bets'].includes(i.commandName) ? o.getBoolean('off') ?? undefined : undefined,
+    channelId: ['recap', 'log', 'bets', 'casino'].includes(i.commandName) ? o.getChannel('channel')?.id : undefined,
+    off: ['recap', 'log', 'bets'].includes(i.commandName) ? o.getBoolean('off') ?? undefined
+      : i.commandName === 'casino' && o.getBoolean('anywhere') ? true : undefined,
   };
 }
 

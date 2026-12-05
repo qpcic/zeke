@@ -391,6 +391,10 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX bet_rounds_status ON bet_rounds(status);
   CREATE INDEX bet_rounds_match ON bet_rounds(match_id);
   `,
+  /* 28 */ `
+  -- $casino: games only start in this channel when set (NULL = anywhere)
+  ALTER TABLE guilds ADD COLUMN casino_channel_id TEXT;
+  `,
 ];
 
 export type DB = DatabaseSync;

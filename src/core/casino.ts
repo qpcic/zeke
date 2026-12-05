@@ -122,7 +122,7 @@ export class Casino {
         fields: [
           {
             name: '🃏 Blackjack',
-            value: `Beat the dealer without going over 21. **Hit**, **Stand** or **Double** (one more card, twice the bet). Blackjack pays **3:2**, a win **2×**, a tie gets your bet back. The dealer stands on soft 17.\n🩸 **Dark Seal**: every win is a stack, every loss takes ${SEAL_LOSS}. Each stack adds 10% to your winnings, up to ${SEAL_MAX} (×2). You have **${this.seal(userId)}**.`,
+            value: `Beat the dealer without going over 21. **Hit**, **Stand** or **Double** (one more card, twice the bet). Blackjack pays **3:2**, a win **2×**, a tie gets your bet back. The dealer stands on soft 17, and **your 21 beats the dealer's 21**.\n🩸 **Dark Seal**: every win is a stack, every loss takes ${SEAL_LOSS}. Each stack adds 10% to your winnings, up to ${SEAL_MAX} (×2). You have **${this.seal(userId)}**.`,
             inline: false,
           },
           {
@@ -257,6 +257,7 @@ export class Casino {
    * the boosted spins. Renders the grid.
    */
   async spin(guildId: string | null, channelId: string | null, userId: string, amountInput: string): Promise<Reply> {
+    this.checkChannel(guildId, channelId);
     const boost = this.blade(userId);
     const bet = boost ? boost.bet : this.stake(userId, amountInput);
     if (!boost && bet < MIN_BET) throw new CasinoError(`Slots need at least ${MIN_BET} points (the bet is split over 10 lines).`);
@@ -354,6 +355,18 @@ export class Casino {
     };
   }
 
+  /**
+   * A server's casino channel: new games (and the lobby) only there. Hands already being
+   * played can still be finished wherever they are.
+   */
+  casinoChannel(guildId: string | null): string | null {
+    return guildId ? this.repo.getGuild(guildId)?.casino_channel_id ?? null : null;
+  }
+  checkChannel(guildId: string | null, channelId: string | null): void {
+    const only = this.casinoChannel(guildId);
+    if (only && channelId !== only) throw new CasinoError(`The casino is only open in <#${only}>.`);
+  }
+
   // ---------------------------------------------------------------- blackjack
 
   private card(): string {
@@ -380,6 +393,7 @@ export class Casino {
   }
 
   async bjStart(guildId: string | null, channelId: string | null, userId: string, amountInput: string): Promise<{ id: number; reply: Reply }> {
+    this.checkChannel(guildId, channelId);
     const bet = this.stake(userId, amountInput);
     const s: BjState = { p: [this.card(), this.card()], d: [this.card(), this.card()] };
     const id = this.repo.casinoStart({ kind: 'blackjack', guild_id: guildId, channel_id: channelId, user_id: userId, bet, state: JSON.stringify(s) }, START_POINTS, this.now());
@@ -421,7 +435,9 @@ export class Casino {
     else {
       while (handValue(s.d).total < 17) s.d.push(this.card()); // stands on soft 17
       const dealer = handValue(s.d).total;
-      s.result = dealer > 21 ? 'dealer_bust' : me > dealer ? 'win' : me === dealer ? 'push' : 'lose';
+      // house rule: your 21 beats the dealer's 21 (dealer naturals are settled at the deal).
+      // Cuts the house edge from ~1.09% to ~0.59% (infinite deck, basic strategy, before Dark Seal).
+      s.result = dealer > 21 ? 'dealer_bust' : me > dealer || (me === 21 && dealer === 21) ? 'win' : me === dealer ? 'push' : 'lose';
     }
     this.settleHand(id, s);
   }

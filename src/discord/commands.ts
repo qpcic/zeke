@@ -150,6 +150,8 @@ export const commands: RESTPostAPIChatInputApplicationCommandsJSONBody[] = [
   new SlashCommandBuilder().setName('casino').setDescription('Blackjack and League item slots for your bet points')
     .setIntegrationTypes(SERVER_ONLY.integrations).setContexts(SERVER_ONLY.contexts)
     .addStringOption((o) => o.setName('view').setDescription('Open the casino, or see everyone\'s stats and the jackpot').addChoices({ name: 'Stats and jackpot', value: 'stats' }))
+    .addChannelOption((o) => o.setName('channel').setDescription('Manage Server: only allow blackjack and slots in this channel').addChannelTypes(ChannelType.GuildText))
+    .addBooleanOption((o) => o.setName('anywhere').setDescription('Manage Server: allow the casino in every channel again'))
     .toJSON(),
 
   new SlashCommandBuilder().setName('pay').setDescription('Send some of your bet points to someone')
