@@ -2,7 +2,7 @@ import type { AssetSource } from '../assets/ddragon.ts';
 import type { CasinoRow, Repo } from '../db/repo.ts';
 import { renderBlackjack } from '../render/image/blackjack.ts';
 import { renderSlots } from '../render/image/slots.ts';
-import { BLADE_LOCK, BLADE_SPINS, FULMINATION_STRIKES, evaluate, REELS, ROWS, type Grid, FREE_MULT, FREE_SPINS, JACKPOT_EVERY, TWILIGHT_MULT, JACKPOT_SCATTERS, lineName, MIN_BET, play, POT_SEED, POT_SHARE, RECIPE_PAY, SYM, SYMBOLS } from './slots.ts';
+import { ANVIL_SPINS, BLADE_LOCK, BLADE_SPINS, FULMINATION_STRIKES, evaluate, REELS, ROWS, type Grid, FREE_MULT, FREE_SPINS, JACKPOT_EVERY, TWILIGHT_MULT, JACKPOT_SCATTERS, lineName, MIN_BET, play, POT_SEED, POT_SHARE, RECIPE_PAY, SYM, SYMBOLS } from './slots.ts';
 import { parseAmount, START_POINTS } from './bets.ts';
 import type { LogPoster, Reply } from './service.ts';
 
@@ -132,6 +132,7 @@ export class Casino {
               `🛡️ **${SYM.W.short}** is wild (reels 2–4)`,
               `🌗 **${SYM.TE.short}** (rare, reels 2–4): its whole reel turns wild and that spin's wins are **×${TWILIGHT_MULT}**`,
               `⚡ **${SYM.FU.short}** (about 1 spin in 45): lightning turns ${FULMINATION_STRIKES} random squares into Guardian Angels`,
+              `🔨 **${SYM.AN.short}** (any reel, about 1 spin in 370): nothing on the spin it lands, then it stays on that square as a wild for your next **${ANVIL_SPINS} spins**`,
               `🗡️ **${SYM.GB.short}** (the rarest symbol, about 1 spin in 115): that spin pays nothing, then your next **${BLADE_SPINS} spins are free** at that bet with the middle row of reels 3–5 locked to Guardian Angels`,
               `🔨 **${SYM.BF.short} → ${SYM.PX.short} → ${SYM.CL.short}** on reels 1–3 of a line builds an **Infinity Edge**: ${RECIPE_PAY / 10}×`,
               `🎁 **${SYM.SC.short}** ×3 / ×4 / ×5 anywhere: ${FREE_SPINS[3]} / ${FREE_SPINS[4]} / ${FREE_SPINS[5]} free spins, wins ×${FREE_MULT}`,
@@ -250,6 +251,16 @@ export class Casino {
     }
   }
 
+  /** Stat Anvils locked on this player's grid: square and spins left. */
+  anvils(userId: string): { cell: [number, number]; left: number }[] {
+    try {
+      const a = JSON.parse(this.repo.getKv(`anvil:${userId}`) ?? '[]') as { cell: [number, number]; left: number }[];
+      return Array.isArray(a) ? a.filter((x) => x.left > 0) : [];
+    } catch {
+      return [];
+    }
+  }
+
   /**
    * One spin (plus any free spins). With Gambler's Blade spins waiting, the spin is one of those:
    * free, at the Blade's bet, with the middle row of reels 3–5 locked to Guardian Angels.
@@ -261,7 +272,8 @@ export class Casino {
     const boost = this.blade(userId);
     const bet = boost ? boost.bet : this.stake(userId, amountInput);
     if (!boost && bet < MIN_BET) throw new CasinoError(`Slots need at least ${MIN_BET} points (the bet is split over 10 lines).`);
-    const r = play(this.rng, { boosted: !!boost });
+    const locks = this.anvils(userId);
+    const r = play(this.rng, { boosted: !!boost, anvils: locks.map((a) => a.cell) });
     // a paid spin feeds the pot; a jackpot takes it and it starts again from the seed
     const stored = Number(this.repo.getKv('slots_pot'));
     const potBefore = (Number.isFinite(stored) && stored > 0 ? stored : POT_SEED) + (boost ? 0 : bet * POT_SHARE);
@@ -275,6 +287,12 @@ export class Casino {
     this.repo.setKv('slots_pot', String(r.jackpot ? POT_SEED : potBefore));
     const left = boost ? boost.left - 1 : r.blade ? BLADE_SPINS : 0;
     if (boost || r.blade) this.repo.setKv(`blade:${userId}`, JSON.stringify({ bet, left }));
+    // Stat Anvils: the locked ones used up a spin; new ones lock from the next spin
+    const anvilsNext = [
+      ...locks.map((a) => ({ ...a, left: a.left - 1 })).filter((a) => a.left > 0 && !r.anvils.some(([x, y]) => x === a.cell[0] && y === a.cell[1])),
+      ...r.anvils.map((cell) => ({ cell, left: ANVIL_SPINS })),
+    ];
+    if (locks.length || r.anvils.length) this.repo.setKv(`anvil:${userId}`, JSON.stringify(anvilsNext));
 
     const fmt = (n: number) => n.toLocaleString('en-US');
     const pts = (lineBets: number) => Math.floor((lineBets * bet) / 10);
@@ -289,6 +307,11 @@ export class Casino {
     const twilightLine = r.base.twilight.length
       ? `🌗 **${SYM.TE.short}!** Reel${r.base.twilight.length > 1 ? 's' : ''} ${r.base.twilight.map((x) => x + 1).join(' & ')} turned wild, wins ×${r.base.mult}`
       : '';
+    const square = ([reel, row]: [number, number]) => `reel ${reel + 1} ${['top', 'middle', 'bottom'][row]}`;
+    const anvilLine = [
+      ...r.anvils.map((c) => `🔨 **${SYM.AN.short}!** Locked on ${square(c)} as a wild for your next **${ANVIL_SPINS} spins**`),
+      ...(locks.length ? [`🔨 ${SYM.AN.short} wild${locks.length > 1 ? 's' : ''}: ${locks.map((a) => `${square(a.cell)} (${a.left - 1 ? `${a.left - 1} left` : 'last spin'})`).join(' · ')}`] : []),
+    ].join('\n');
     const fulminationLine = r.base.struck.length
       ? `⚡ **${SYM.FU.short}!** Lightning turned ${r.base.struck.length} square${r.base.struck.length === 1 ? '' : 's'} into ${SYM.W.short}s`
       : '';
@@ -309,7 +332,8 @@ export class Casino {
       : r.free.spins ? { text: `${r.free.spins} FREE SPINS`, mood: 'free' as const }
       : net >= bet * 9 ? { text: `BIG WIN · ${Math.round(payout / bet)}×`, mood: 'win' as const }
       : r.base.twilight.length ? { text: `TWILIGHT'S EDGE · ×${r.base.mult}`, mood: 'free' as const }
-      : r.base.struck.length ? { text: 'FULMINATION', mood: 'free' as const }
+      : r.base.struck.length ? { text: 'LIGHTNING ROD', mood: 'free' as const }
+      : r.anvils.length ? { text: `STAT ANVIL · ${ANVIL_SPINS} WILD SPINS`, mood: 'free' as const }
       : null;
     // a Blade spin pays nothing, so nothing is drawn as won; boosted spins show the locked squares
     const shown = r.blade ? { ...r.base, wins: [], scatters: 0, twilight: [], struck: [] } : r.base;
@@ -326,6 +350,7 @@ export class Casino {
           bladeLine,
           r.blade ? '' : twilightLine,
           r.blade ? '' : fulminationLine,
+          anvilLine,
           r.blade ? '' : lines.length ? `${lines.join('\n')}${more}` : '',
           r.blade ? '' : freeLine,
           jackpot || r.free.spins ? `Total won: **${fmt(payout)}**` : '',

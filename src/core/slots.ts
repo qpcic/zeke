@@ -12,8 +12,11 @@
  * - Gambler's Blade (Arena prismatic, the rarest symbol, one per grid): that spin pays nothing,
  *   then the next 5 spins are free at that bet with the middle row of reels 3–5 locked to Guardian
  *   Angels.
- * - Fulmination (Arena prismatic, one per grid): lightning turns 3 random squares into Guardian
+ * - Lightning Rod (Arena prismatic, one per grid): lightning turns 3 random squares into Guardian
  *   Angels for that spin.
+ * - Stat Anvil (one per grid, any reel): does nothing on the spin it lands on, then stays locked
+ *   on that square as a wild for the player's next ANVIL_SPINS spins (paid or Gambler's Blade
+ *   spins; free spin rounds don't use or count it).
  * - Twilight's Edge (Arena prismatic, reels 2–4): its whole reel turns wild and that spin's wins
  *   are doubled (two Edges ×4, three ×8).
  * - Jackpot: 5+ Mejai's on the paid spin (not free spins) wins the shared pot (every spin in every
@@ -25,7 +28,8 @@
  * Gambler's Blade lands about one spin in 115 (rarer than the Crown, at most one a grid); its 5
  * boosted spins are worth ~19× the bet. Fulmination lands about one spin in ~45 (~5× the bet).
  * All in: ~101% back on average (Blade ~17%); the rare items and specials were made ~30–37% rarer
- * to get there. Some win on ~60% of spins (mostly small), Twilight's Edge one in ~56, free spins
+ * to get there. Stat Anvil (2026-12-05) lands about one spin in 370 and is worth ~10–11× the bet
+ * over its 10 locked spins: with it the return is ~105% (simulated, 2.5M spins; ~102.5% without). Some win on ~60% of spins (mostly small), Twilight's Edge one in ~56, free spins
  * one in ~145, the jackpot one in ~25,000 (simulated, 3M spins).
  */
 
@@ -33,7 +37,7 @@ export type SymKey =
   | 'LS' | 'AT' | 'PX' | 'CL' | 'DG' | 'SP' | 'BF' | 'NR'
   | 'ZH' | 'IE' | 'RB' | 'BC' | 'DD'
   | 'DH' | 'HH' | 'OB' | 'GB' | 'GS' | 'DK'
-  | 'W' | 'SC' | 'TE' | 'FU';
+  | 'W' | 'SC' | 'TE' | 'FU' | 'AN' | 'SA';
 export interface SlotSymbol { key: SymKey; id: number; name: string; short: string; weight: number; pays?: [number, number, number]; prismatic?: boolean }
 
 /** Components → legendaries → Arena prismatics. Pays are for 3 / 4 / 5 on a line, × the line bet. */
@@ -65,7 +69,11 @@ export const SYMBOLS: SlotSymbol[] = [
   { key: 'W', id: 3026, name: 'Guardian Angel', short: 'Guardian Angel', weight: 5.34 },
   { key: 'SC', id: 3041, name: "Mejai's Soulstealer", short: "Mejai's", weight: 2.99 },
   // special: at most one per grid; lightning strikes FULMINATION_STRIKES random squares into Guardian Angels
-  { key: 'FU', id: 443055, name: 'Fulmination', short: 'Fulmination', weight: 0.18, prismatic: true },
+  { key: 'FU', id: 447119, name: 'Lightning Rod', short: 'Lightning Rod', weight: 0.18, prismatic: true },
+  // special: Stat Anvil, any reel, at most one per grid. 'AN' = just landed (inert that spin);
+  // 'SA' = locked on its square as a wild for the next ANVIL_SPINS spins (never drawn, weight 0)
+  { key: 'AN', id: 220000, name: 'Stat Anvil', short: 'Stat Anvil', weight: 0.02, prismatic: true },
+  { key: 'SA', id: 220000, name: 'Stat Anvil', short: 'Stat Anvil', weight: 0 },
   // special: lands on reels 2–4; its whole reel turns wild and every win that spin is ×2 (×4 with two…)
   { key: 'TE', id: 447121, name: "Twilight's Edge", short: "Twilight's Edge", weight: 0.2268, prismatic: true },
 ];
@@ -79,7 +87,9 @@ export const LINES: number[][] = [
 ];
 /** Guardian Angel only lands on the middle three reels. */
 const wildReel = (reel: number) => reel >= 1 && reel <= 3;
-const isWild = (k: SymKey) => k === 'W' || k === 'TE';
+const isWild = (k: SymKey) => k === 'W' || k === 'TE' || k === 'SA';
+/** Stat Anvil: spins a landed anvil stays locked as a wild. */
+export const ANVIL_SPINS = 10;
 /** Twilight's Edge: each one that lands doubles that spin's wins. */
 export const TWILIGHT_MULT = 2;
 export const RECIPE: SymKey[] = ['BF', 'PX', 'CL'];
@@ -112,11 +122,11 @@ export const BLADE_LOCK: [number, number][] = [[2, 1], [3, 1], [4, 1]]; // middl
  * Draw a grid. `blade: false` leaves Gambler's Blade out (free spins, the Blade's own boosted spins);
  * otherwise at most one lands. `locked` forces BLADE_LOCK to Guardian Angels.
  */
-export function drawGrid(rng: () => number, opts: { blade?: boolean; locked?: boolean } = {}): Grid {
+export function drawGrid(rng: () => number, opts: { blade?: boolean; locked?: boolean; anvils?: [number, number][]; anvil?: boolean } = {}): Grid {
   let blades = opts.blade === false ? 1 : 0; // one already "used" → no more
-  let fulminations = 0;
+  let fulminations = 0, anvils = opts.anvil === false ? 1 : 0; // free spins: no Stat Anvils
   const grid = Array.from({ length: REELS }, (_, reel) => {
-    const pool = SYMBOLS.filter((s) => (s.key !== 'W' && s.key !== 'TE') || wildReel(reel));
+    const pool = SYMBOLS.filter((s) => s.weight > 0 && ((s.key !== 'W' && s.key !== 'TE') || wildReel(reel)));
     const pick = (p: SlotSymbol[]): SymKey => {
       const total = p.reduce((n, s) => n + s.weight, 0);
       let x = rng() * total;
@@ -130,10 +140,13 @@ export function drawGrid(rng: () => number, opts: { blade?: boolean; locked?: bo
       let k = pick(pool);
       if (k === 'GB' && blades++ > 0) k = pick(pool.filter((s) => s.key !== 'GB'));
       if (k === 'FU' && fulminations++ > 0) k = pick(pool.filter((s) => s.key !== 'FU' && s.key !== 'GB'));
+      if (k === 'AN' && anvils++ > 0) k = pick(pool.filter((s) => s.key !== 'AN' && s.key !== 'FU' && s.key !== 'GB'));
       return k;
     });
   });
   if (opts.locked) for (const [reel, row] of BLADE_LOCK) grid[reel]![row] = 'W';
+  // locked Stat Anvils sit on top of whatever was drawn there
+  for (const [reel, row] of opts.anvils ?? []) grid[reel]![row] = 'SA';
   return grid;
 }
 
@@ -172,7 +185,7 @@ export interface SpinResult {
 export function evaluate(drawn: Grid, struck: [number, number][] = []): SpinResult {
   // Twilight's Edge: the reel it lands on turns wild (Mejai's on it stay, so free spins still count)
   const twilight = drawn.map((col, reel) => (col.includes('TE') ? reel : -1)).filter((r) => r >= 0);
-  const grid: Grid = drawn.map((col, reel) => (twilight.includes(reel) ? col.map((k) => (k === 'TE' || k === 'SC' ? k : 'W')) : col));
+  const grid: Grid = drawn.map((col, reel) => (twilight.includes(reel) ? col.map((k) => (k === 'TE' || k === 'SC' || k === 'SA' ? k : 'W')) : col));
   const mult = TWILIGHT_MULT ** twilight.length;
   const wins: LineWin[] = [];
   LINES.forEach((rows, li) => {
@@ -221,29 +234,33 @@ export interface PlayResult {
   pay: number;
   /** A Gambler's Blade landed: this spin pays nothing and the next BLADE_SPINS are boosted. */
   blade: boolean;
+  /** Stat Anvils that landed this spin (they lock from the next spin on). */
+  anvils: [number, number][];
 }
 
 /** A paid spin and any free spins it triggers. */
-export function play(rng: () => number, opts: { boosted?: boolean } = {}): PlayResult {
-  const drawn = drawGrid(rng, opts.boosted ? { blade: false, locked: true } : {});
+export function play(rng: () => number, opts: { boosted?: boolean; anvils?: [number, number][] } = {}): PlayResult {
+  const drawn = drawGrid(rng, { ...(opts.boosted ? { blade: false, locked: true } : {}), anvils: opts.anvils });
+  const anvils: [number, number][] = [];
+  drawn.forEach((col, reel) => col.forEach((k, row) => { if (k === 'AN') anvils.push([reel, row]); }));
   const base = evaluate(drawn, fulminate(drawn, rng));
   const free = { spins: 0, pay: 0, best: null as SpinResult | null, bestPay: 0 };
   // Gambler's Blade: this spin pays nothing (no lines, free spins or jackpot); the boost comes next
-  if (base.grid.some((col) => col.includes('GB'))) return { base, free, jackpot: false, pay: 0, blade: true };
+  if (base.grid.some((col) => col.includes('GB'))) return { base, free, jackpot: false, pay: 0, blade: true, anvils };
   // only a paid spin (the grid the post shows) can win the jackpot; free and boosted spins can't
   const jackpot = !opts.boosted && base.scatters >= JACKPOT_SCATTERS;
   let left = base.scatters >= 3 ? FREE_SPINS[Math.min(base.scatters, 5)]! : 0;
   while (left > 0 && free.spins < FREE_MAX) {
     left--;
     free.spins++;
-    const g = drawGrid(rng, { blade: false });
+    const g = drawGrid(rng, { blade: false, anvil: false });
     const s = evaluate(g, fulminate(g, rng));
     const p = s.pay * FREE_MULT;
     free.pay += p;
     if (p > free.bestPay) { free.bestPay = p; free.best = s; }
     if (s.scatters >= 3) left += FREE_RETRIGGER;
   }
-  return { base, free, jackpot, pay: base.pay + free.pay, blade: false };
+  return { base, free, jackpot, pay: base.pay + free.pay, blade: false, anvils };
 }
 
 export const lineName = (w: LineWin) => (w.key === 'recipe' ? 'Infinity Edge recipe' : `${SYM[w.key].short} ×${w.count}`);
