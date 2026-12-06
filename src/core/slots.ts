@@ -28,10 +28,10 @@
  * bet).
  * Gambler's Blade lands about one spin in 115 (rarer than the Crown, at most one a grid); its 5
  * boosted spins are worth ~19× the bet. Fulmination lands about one spin in ~45 (~5× the bet).
- * All in: ~101% back on average (Blade ~17%); the rare items and specials were made ~30–37% rarer
+ * All in: ~98% back on average (Blade ~17%); the rare items and specials were made ~30–37% rarer
  * to get there. Since 2026-12-06 the Stat Anvil (3 locked wilds) lands about one spin in 740 and
- * locks for 5 spins, and the Wildcard weight went 5.34 → 4.85 to pay for it: ~101% back on
- * average (simulated, 3 × 2M spins: 100.6 / 100.8 / 101.7; without the cut it was ~156% at one
+ * locks for 5 spins, and the Wildcard weight went 5.34 → 4.5 to pay for it: ~98% back on
+ * average (simulated, 4 × 2M spins: 97.3 / 98.5 / 98.1 / 98.5; without the cut it was ~156% at one
  * in 115 and 10 spins). Some win on ~60% of spins (mostly small), Twilight's Edge one in ~56, free spins
  * one in ~145, the jackpot one in ~25,000 (simulated, 3M spins).
  */
@@ -71,7 +71,7 @@ export const SYMBOLS: SlotSymbol[] = [
   { key: 'DK', id: 443056, name: "Demon King's Crown", short: "Demon King's Crown", weight: 0.1704, pays: [1000, 5000, 25000], prismatic: true },
   // the wild: shown as Arena's random "Legendary Fighter Item" (220001), a mystery item that fits a
   // wildcard better than Wildcard did (2026-12-06; same odds and behaviour)
-  { key: 'W', id: 220001, name: 'Wildcard', short: 'Wildcard', weight: 4.85 },
+  { key: 'W', id: 220001, name: 'Wildcard', short: 'Wildcard', weight: 4.5 },
   { key: 'SC', id: 3041, name: "Mejai's Soulstealer", short: "Mejai's", weight: 2.99 },
   // special: at most one per grid; lightning strikes FULMINATION_STRIKES random squares into Wildcards
   { key: 'FU', id: 447119, name: 'Lightning Rod', short: 'Lightning Rod', weight: 0.18, prismatic: true },
