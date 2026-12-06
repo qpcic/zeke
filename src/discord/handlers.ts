@@ -25,9 +25,21 @@ import { GLOG_PREFIX, RECAP_PREFIX } from './recapPanel.ts';
 import { BUILD_PREFIX } from '../render/buildEmbed.ts';
 import { onBuildComponent } from './buildComponents.ts';
 
+/**
+ * Discord rejects an embed past its limits outright (field value 1024, description 4096,
+ * title 256, field name 256), so the whole reply fails. Trim instead of failing.
+ */
+const cut = (s: string | undefined, n: number) => (s && s.length > n ? `${s.slice(0, n - 1)}…` : s);
+export const fitEmbed = (e: Reply['embed']): Reply['embed'] => ({
+  ...e,
+  ...(e.title !== undefined ? { title: cut(e.title, 256) } : {}),
+  ...(e.description !== undefined ? { description: cut(e.description, 4096) } : {}),
+  ...(e.fields ? { fields: e.fields.slice(0, 25).map((f) => ({ ...f, name: cut(f.name, 256)!, value: cut(f.value, 1024)! })) } : {}),
+});
+
 export const payload = (r: Reply) => ({
   ...(r.content !== undefined ? { content: r.content } : {}),
-  embeds: [r.embed],
+  embeds: [fitEmbed(r.embed)],
   files: r.files.map((f) => new AttachmentBuilder(f.data, { name: f.name })),
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw API component JSON
   ...(r.components ? { components: r.components as any[] } : {}),

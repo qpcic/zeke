@@ -16,7 +16,7 @@
  *   Angels for that spin.
  * - Stat Anvil (one per grid, any reel): does nothing on the spin it lands on, then it and the extra
  *   anvils it spawns on random squares (ANVIL_COPIES in all) stay locked as wilds for the player's next
- *   ANVIL_SPINS spins, at the bet it landed on, with wins ×ANVIL_MULT (paid or Gambler's Blade
+ *   ANVIL_SPINS spins, at the bet it landed on (paid or Gambler's Blade
  *   spins; free spin rounds don't use or count it).
  * - Twilight's Edge (Arena prismatic, reels 2–4): its whole reel turns wild and that spin's wins
  *   are doubled (two Edges ×4, three ×8).
@@ -96,8 +96,6 @@ const isWild = (k: SymKey) => k === 'W' || k === 'TE' || k === 'SA';
 export const ANVIL_SPINS = 10;
 /** Stat Anvil: how many locked wilds one landing anvil gives (its own square + random others). */
 export const ANVIL_COPIES = 3;
-/** Stat Anvil: wins on spins with anvils locked pay this many times over (the jackpot pot excepted). */
-export const ANVIL_MULT = 2;
 /** Twilight's Edge: each one that lands doubles that spin's wins. */
 export const TWILIGHT_MULT = 2;
 export const RECIPE: SymKey[] = ['BF', 'PX', 'CL'];
