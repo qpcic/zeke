@@ -145,7 +145,7 @@ export class Casino {
               `🎲 **${SYM.W.short}** is wild (reels 2–4)`,
               `🌗 **${SYM.TE.short}** (rare, reels 2–4): its whole reel turns wild and that spin's wins are **×${TWILIGHT_MULT}**`,
               `⚡ **${SYM.FU.short}** (about 1 spin in 45): lightning turns ${FULMINATION_STRIKES} random squares into ${SYM.W.short}s`,
-              `🔨 **${SYM.AN.short}** (about 1 spin in 115): pays nothing that spin, then it plus ${ANVIL_COPIES - 1} random anvils are wilds for your next **${ANVIL_SPINS} spins** at that bet`,
+              `🔨 **${SYM.AN.short}** (about 1 spin in 740): pays nothing that spin, then it plus ${ANVIL_COPIES - 1} random anvils are wilds for your next **${ANVIL_SPINS} spins** at that bet`,
               `🗡️ **${SYM.GB.short}** (about 1 spin in 115): pays nothing that spin, then your next **${BLADE_SPINS} spins are free** at that bet, middle row of reels 3–5 wild`,
               `🔨 **${SYM.BF.short} → ${SYM.PX.short} → ${SYM.CL.short}** on reels 1–3 of a line builds an **Infinity Edge**: ${RECIPE_PAY / 10}×`,
               `🎁 **${SYM.SC.short}** ×3 / ×4 / ×5 anywhere: ${FREE_SPINS[3]} / ${FREE_SPINS[4]} / ${FREE_SPINS[5]} free spins, wins ×${FREE_MULT}`,

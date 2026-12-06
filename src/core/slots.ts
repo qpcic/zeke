@@ -29,9 +29,10 @@
  * Gambler's Blade lands about one spin in 115 (rarer than the Crown, at most one a grid); its 5
  * boosted spins are worth ~19× the bet. Fulmination lands about one spin in ~45 (~5× the bet).
  * All in: ~101% back on average (Blade ~17%); the rare items and specials were made ~30–37% rarer
- * to get there. Stat Anvil lands about one spin in 115 since 2026-12-06 (as rare as Gambler's
- * Blade; it was one in 370 at ~+2.5% return) and is worth ~10–11× the bet over its 10 locked spins:
- * the return is now ~110% (estimated from the one-in-370 simulation, not re-simulated). Some win on ~60% of spins (mostly small), Twilight's Edge one in ~56, free spins
+ * to get there. Since 2026-12-06 the Stat Anvil (3 locked wilds) lands about one spin in 740 and
+ * locks for 5 spins, and the Wildcard weight went 5.34 → 4.85 to pay for it: ~101% back on
+ * average (simulated, 3 × 2M spins: 100.6 / 100.8 / 101.7; without the cut it was ~156% at one
+ * in 115 and 10 spins). Some win on ~60% of spins (mostly small), Twilight's Edge one in ~56, free spins
  * one in ~145, the jackpot one in ~25,000 (simulated, 3M spins).
  */
 
@@ -70,13 +71,13 @@ export const SYMBOLS: SlotSymbol[] = [
   { key: 'DK', id: 443056, name: "Demon King's Crown", short: "Demon King's Crown", weight: 0.1704, pays: [1000, 5000, 25000], prismatic: true },
   // the wild: shown as Arena's random "Legendary Fighter Item" (220001), a mystery item that fits a
   // wildcard better than Wildcard did (2026-12-06; same odds and behaviour)
-  { key: 'W', id: 220001, name: 'Wildcard', short: 'Wildcard', weight: 5.34 },
+  { key: 'W', id: 220001, name: 'Wildcard', short: 'Wildcard', weight: 4.85 },
   { key: 'SC', id: 3041, name: "Mejai's Soulstealer", short: "Mejai's", weight: 2.99 },
   // special: at most one per grid; lightning strikes FULMINATION_STRIKES random squares into Wildcards
   { key: 'FU', id: 447119, name: 'Lightning Rod', short: 'Lightning Rod', weight: 0.18, prismatic: true },
   // special: Stat Anvil, any reel, at most one per grid. 'AN' = just landed (inert that spin);
   // 'SA' = locked on its square as a wild for the next ANVIL_SPINS spins (never drawn, weight 0)
-  { key: 'AN', id: 220000, name: 'Stat Anvil', short: 'Stat Anvil', weight: 0.065, prismatic: true },
+  { key: 'AN', id: 220000, name: 'Stat Anvil', short: 'Stat Anvil', weight: 0.01, prismatic: true },
   { key: 'SA', id: 220000, name: 'Stat Anvil', short: 'Stat Anvil', weight: 0 },
   // special: lands on reels 2–4; its whole reel turns wild and every win that spin is ×2 (×4 with two…)
   { key: 'TE', id: 447121, name: "Twilight's Edge", short: "Twilight's Edge", weight: 0.2268, prismatic: true },
@@ -93,7 +94,7 @@ export const LINES: number[][] = [
 const wildReel = (reel: number) => reel >= 1 && reel <= 3;
 const isWild = (k: SymKey) => k === 'W' || k === 'TE' || k === 'SA';
 /** Stat Anvil: spins a landed anvil stays locked as a wild. */
-export const ANVIL_SPINS = 10;
+export const ANVIL_SPINS = 5;
 /** Stat Anvil: how many locked wilds one landing anvil gives (its own square + random others). */
 export const ANVIL_COPIES = 3;
 /** Twilight's Edge: each one that lands doubles that spin's wins. */
