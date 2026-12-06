@@ -4,9 +4,9 @@
  * - Line wins: 3, 4 or 5 of the same item from the leftmost reel along a payline (pays × line bet;
  *   the line bet is a tenth of the total bet). 2 of a kind from reel 1 pays a small slice (TWO_PAY),
  *   and 2 Mejai's anywhere pay a little too: lots of small wins.
- * - Wild: Guardian Angel (reels 2–4) stands in for any item.
+ * - Wild: Wildcard (reels 2–4) stands in for any item.
  * - Recipe: B. F. Sword → Pickaxe → Cloak of Agility on reels 1–3 of a line builds an
- *   Infinity Edge (at most one Guardian Angel filling in).
+ *   Infinity Edge (at most one Wildcard filling in).
  * - Scatter: 3 / 4 / 5+ Mejai's anywhere → 10 / 15 / 25 free spins, every win ×2; 3+ Mejai's
  *   during free spins add FREE_RETRIGGER more (a fixed number, so rounds can't snowball).
  * - Gambler's Blade (Arena prismatic, the rarest symbol, one per grid): that spin pays nothing,
@@ -63,13 +63,15 @@ export const SYMBOLS: SlotSymbol[] = [
   { key: 'HH', id: 447103, name: "Hemomancer's Helm", short: "Hemomancer's Helm", weight: 0.5389, pays: [150, 750, 3000], prismatic: true },
   { key: 'OB', id: 447111, name: "Overlord's Bloodmail", short: "Overlord's Bloodmail", weight: 0.5389, pays: [150, 750, 3000], prismatic: true },
   // special (no line pays): at most one per grid; the spin it lands on pays nothing, the next
-  // BLADE_SPINS spins are free at that bet with BLADE_LOCK squares locked to Guardian Angels
+  // BLADE_SPINS spins are free at that bet with BLADE_LOCK squares locked to Wildcards
   { key: 'GB', id: 447101, name: "Gambler's Blade", short: "Gambler's Blade", weight: 0.065, prismatic: true },
   { key: 'GS', id: 4403, name: 'The Golden Spatula', short: 'Golden Spatula', weight: 0.3146, pays: [400, 2000, 10000], prismatic: true },
   { key: 'DK', id: 443056, name: "Demon King's Crown", short: "Demon King's Crown", weight: 0.1704, pays: [1000, 5000, 25000], prismatic: true },
-  { key: 'W', id: 3026, name: 'Guardian Angel', short: 'Guardian Angel', weight: 5.34 },
+  // the wild: shown as Arena's random "Legendary Fighter Item" (220001), a mystery item that fits a
+  // wildcard better than Wildcard did (2026-12-06; same odds and behaviour)
+  { key: 'W', id: 220001, name: 'Wildcard', short: 'Wildcard', weight: 5.34 },
   { key: 'SC', id: 3041, name: "Mejai's Soulstealer", short: "Mejai's", weight: 2.99 },
-  // special: at most one per grid; lightning strikes FULMINATION_STRIKES random squares into Guardian Angels
+  // special: at most one per grid; lightning strikes FULMINATION_STRIKES random squares into Wildcards
   { key: 'FU', id: 447119, name: 'Lightning Rod', short: 'Lightning Rod', weight: 0.18, prismatic: true },
   // special: Stat Anvil, any reel, at most one per grid. 'AN' = just landed (inert that spin);
   // 'SA' = locked on its square as a wild for the next ANVIL_SPINS spins (never drawn, weight 0)
@@ -86,7 +88,7 @@ export const LINES: number[][] = [
   [1, 1, 1, 1, 1], [0, 0, 0, 0, 0], [2, 2, 2, 2, 2], [0, 1, 2, 1, 0], [2, 1, 0, 1, 2],
   [0, 0, 1, 2, 2], [2, 2, 1, 0, 0], [1, 0, 0, 0, 1], [1, 2, 2, 2, 1], [0, 1, 1, 1, 0],
 ];
-/** Guardian Angel only lands on the middle three reels. */
+/** Wildcard only lands on the middle three reels. */
 const wildReel = (reel: number) => reel >= 1 && reel <= 3;
 const isWild = (k: SymKey) => k === 'W' || k === 'TE' || k === 'SA';
 /** Stat Anvil: spins a landed anvil stays locked as a wild. */
@@ -115,13 +117,13 @@ export const MIN_BET = 10;
 /** grid[reel][row] */
 export type Grid = SymKey[][];
 
-/** Gambler's Blade: free spins after it, and the squares locked to Guardian Angels for them (reel, row). */
+/** Gambler's Blade: free spins after it, and the squares locked to Wildcards for them (reel, row). */
 export const BLADE_SPINS = 5;
 export const BLADE_LOCK: [number, number][] = [[2, 1], [3, 1], [4, 1]]; // middle row of reels 3–5
 
 /**
  * Draw a grid. `blade: false` leaves Gambler's Blade out (free spins, the Blade's own boosted spins);
- * otherwise at most one lands. `locked` forces BLADE_LOCK to Guardian Angels.
+ * otherwise at most one lands. `locked` forces BLADE_LOCK to Wildcards.
  */
 export function drawGrid(rng: () => number, opts: { blade?: boolean; locked?: boolean; anvils?: [number, number][]; anvil?: boolean } = {}): Grid {
   let blades = opts.blade === false ? 1 : 0; // one already "used" → no more
@@ -151,11 +153,11 @@ export function drawGrid(rng: () => number, opts: { blade?: boolean; locked?: bo
   return grid;
 }
 
-/** Fulmination: how many squares its lightning turns into Guardian Angels. */
+/** Fulmination: how many squares its lightning turns into Wildcards. */
 export const FULMINATION_STRIKES = 3;
 /**
  * Fulmination's lightning: with one on the grid, FULMINATION_STRIKES random squares (not specials
- * or wilds) become Guardian Angels. Changes the grid; returns the squares it struck.
+ * or wilds) become Wildcards. Changes the grid; returns the squares it struck.
  */
 export function fulminate(grid: Grid, rng: () => number): [number, number][] {
   if (!grid.some((col) => col.includes('FU'))) return [];
@@ -172,13 +174,13 @@ export function fulminate(grid: Grid, rng: () => number): [number, number][] {
 
 export interface LineWin { line: number; key: SymKey | 'recipe'; count: number; pay: number; cells: [number, number][] }
 export interface SpinResult {
-  /** The grid as played: a Twilight's Edge reel shows the Edge and Guardian Angels around it. */
+  /** The grid as played: a Twilight's Edge reel shows the Edge and Wildcards around it. */
   grid: Grid; wins: LineWin[]; pay: number; scatters: number; scatterCells: [number, number][];
   /** Reels a Twilight's Edge turned wild, and the multiplier they give (1 without). */
   twilight: number[]; mult: number;
   /** What the Mejai's alone paid (line bets), e.g. a pair of them. */
   scatterPay: number;
-  /** Squares Fulmination's lightning turned into Guardian Angels. */
+  /** Squares Fulmination's lightning turned into Wildcards. */
   struck: [number, number][];
 }
 
@@ -210,7 +212,7 @@ export function evaluate(drawn: Grid, struck: [number, number][] = []): SpinResu
     const first = cells.find((c) => !isWild(c));
     let lineWin: LineWin | null = run(cells, [0, 1, 2, 3, 4]);
     if (!lineWin && !first && !cells.some((c) => c === 'SC' || c === 'GB')) {
-      // five Guardian Angels can't happen (wilds are on reels 2–4 only), but be safe
+      // five Wildcards can't happen (wilds are on reels 2–4 only), but be safe
       lineWin = { line: li, key: 'RB', count: 5, pay: SYM.RB.pays![2], cells: rows.map((r, reel) => [reel, r]) };
     }
     // recipe on reels 1–3, in order, at most one wild

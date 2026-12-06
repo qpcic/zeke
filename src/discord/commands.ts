@@ -154,6 +154,10 @@ export const commands: RESTPostAPIChatInputApplicationCommandsJSONBody[] = [
     .addBooleanOption((o) => o.setName('anywhere').setDescription('Manage Server: allow the casino in every channel again'))
     .toJSON(),
 
+  new SlashCommandBuilder().setName('lotto').setDescription("Today's lotto: the pot, everyone's tickets and chances, and when it's drawn")
+    .setIntegrationTypes(SERVER_ONLY.integrations).setContexts(SERVER_ONLY.contexts)
+    .toJSON(),
+
   new SlashCommandBuilder().setName('coinflip').setDescription('Flip a coin for points: solo, against a player, or open to anyone')
     .setIntegrationTypes(SERVER_ONLY.integrations).setContexts(SERVER_ONLY.contexts)
     .addStringOption((o) => o.setName('amount').setDescription('How many: 500, 1k, half or all').setRequired(true).setMaxLength(12))

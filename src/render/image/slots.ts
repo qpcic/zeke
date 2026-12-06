@@ -28,7 +28,7 @@ export async function renderSlots(
   spin: SpinResult,
   banner: { text: string; mood: 'jackpot' | 'free' | 'win' | 'lose' } | null,
   assets: AssetSource | null,
-  /** Gambler's Blade: squares locked to Guardian Angels (boosted spins), or the Blade itself to frame */
+  /** Gambler's Blade: squares locked to Wildcards (boosted spins), or the Blade itself to frame */
   extra: { locked?: [number, number][]; blade?: boolean } = {},
 ): Promise<Buffer> {
   ensureFonts();
