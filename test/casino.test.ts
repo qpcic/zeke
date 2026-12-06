@@ -90,7 +90,7 @@ test('$casino: lobby, blackjack (stand, double, natural, bust, idle), slots', as
   assert.equal(casino.balance('u1'), 1100 - 100 + 265);
   assert.equal(casino.seal('u1'), 2);
 
-  // hit to bust: −3 stacks (never below 0)
+  // hit to bust: −2 stacks (never below 0)
   service.casinoRng = deck('T', '6', '9', '7', 'Q');
   h = await casino.bjStart('g1', 'c1', 'u1', '50');
   r = await casino.bjAction(h.id, 'u1', 'h');
@@ -240,4 +240,49 @@ test("$casino: Gambler's Blade gives 5 free spins at that bet, then it's back to
   const normal = await casino.spin('g1', 'c1', 'u1', '100');
   assert.equal(casino.balance('u1'), before - 100);
   assert.match(normal.embed.description!, /<@u1> bet \*\*100\*\*/);
+});
+
+test('blackjack split: two hands played in turn, paid on their own, Dark Seal per hand', async () => {
+  const { service } = setup();
+  const casino = service.casino;
+  // 8 8 vs dealer 10 7: split; hand 1 gets a 3 (11) and doubles into a 10 (21); hand 2 gets a 10 (18), stands
+  service.casinoRng = deck('8', '8', 'T', '7', '3', 'T', 'T');
+  const h = await casino.bjStart('g1', 'c1', 'u1', '100');
+  const buttons = (h.reply.components![0] as any).components;
+  assert.deepEqual(buttons.map((b: any) => b.label), ['Hit', 'Stand', 'Double · 100', 'Split · 100']);
+  assert.equal(buttons[3].disabled, false);
+  let r = await casino.bjAction(h.id, 'u1', 'p');
+  assert.equal(casino.balance('u1'), 800, 'the split costs another 100');
+  assert.match(r.embed.title!, /split/);
+  assert.match(r.embed.description!, /Playing hand 1 of 2/);
+  assert.equal((r.components![0] as any).components.length, 3, 'no second split');
+  r = await casino.bjAction(h.id, 'u1', 'd'); // hand 1: 8 3 + 10 = 21, doubled
+  assert.match(r.embed.description!, /Playing hand 2 of 2/);
+  assert.equal(casino.balance('u1'), 700);
+  r = await casino.bjAction(h.id, 'u1', 's'); // hand 2: 18; dealer 17 stands
+  assert.match(r.embed.description!, /Hand 1: ✅ won \*\*400\*\*/);
+  assert.match(r.embed.description!, /Hand 2: ✅ won \*\*200\*\*/);
+  assert.match(r.embed.description!, /Total: won \*\*600\*\*/);
+  assert.equal(casino.balance('u1'), 700 + 600);
+  assert.equal(casino.seal('u1'), 2, 'two winning hands: +2');
+  assert.equal((r.components![0] as any).components[0].custom_id, 'cas:bja:u1:100', 'deal again at the opening bet');
+
+  // split aces: one card each, both stand at once; 21 after a split is a plain win, not 3:2
+  service.casinoRng = deck('A', 'A', '9', '7', 'K', '5', '2');
+  const a = await casino.bjStart('g1', 'c1', 'u2', '100');
+  r = await casino.bjAction(a.id, 'u2', 'p'); // A K = 21, A 5 = 16; dealer 16 draws a 2: 18
+  assert.match(r.embed.description!, /Hand 1: ✅ won \*\*200\*\*/);
+  assert.match(r.embed.description!, /Hand 2: ❌ lost −100/);
+  assert.match(r.embed.description!, /Total: won \*\*200\*\*/);
+  assert.equal(casino.balance('u2'), 1000);
+  assert.equal(casino.seal('u2'), 0, 'a win (+1) and a loss (−2), never below 0');
+
+  // K + Q splits (both worth 10); 10 + 9 doesn't
+  service.casinoRng = deck('K', 'Q', '9', '7');
+  const kq = await casino.bjStart('g1', 'c1', 'u3', '50');
+  assert.equal((kq.reply.components![0] as any).components[3].disabled, false);
+  service.casinoRng = deck('T', '9', '9', '7');
+  const no = await casino.bjStart('g1', 'c1', 'u4', '50');
+  assert.equal((no.reply.components![0] as any).components[3].disabled, true);
+  await assert.rejects(casino.bjAction(no.id, 'u4', 'p'), /only split two cards of the same rank/);
 });
