@@ -286,3 +286,10 @@ test('blackjack split: two hands played in turn, paid on their own, Dark Seal pe
   assert.equal((no.reply.components![0] as any).components[3].disabled, true);
   await assert.rejects(casino.bjAction(no.id, 'u4', 'p'), /only split two cards of the same rank/);
 });
+
+test('$casino lobby fits Discord embed limits (a field over 1024 chars breaks $slots / $bj)', async () => {
+  const { service } = setup();
+  const r = await service.casino.lobby('u1', '$', 'g1');
+  for (const f of r.embed.fields ?? []) assert.ok(f.value.length <= 1024, `${f.name}: ${f.value.length} chars`);
+  assert.ok((r.embed.description ?? '').length <= 4096);
+});
