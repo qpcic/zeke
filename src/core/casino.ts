@@ -40,9 +40,16 @@ const isBlackjack = (cards: string[]) => cards.length === 2 && handValue(cards).
 export type BjResult = 'blackjack' | 'win' | 'dealer_bust' | 'push' | 'lose' | 'bust' | 'dealer_blackjack';
 export interface BjState {
   p: string[]; d: string[]; doubled?: boolean; result?: BjResult; auto?: boolean;
-  /** Dark Seal stacks when the hand was settled, and how they changed (+1 / −3 / 0) */
+  /** Dark Seal stacks when the hand was settled, and how they changed (+1 / −2 / 0) */
   seal?: number; sealChange?: number;
+  /** the opening bet (a split or a double adds this much again) */
+  base?: number;
+  /** after a split: two hands played in turn (`active`), each with its own result */
+  split?: { hands: string[][]; doubled: boolean[]; active: number; results?: BjResult[] };
 }
+/** Same rank, or both worth 10 (K + Q splits too). */
+const splitRank = (c: string) => ('TJQK'.includes(c[0]!) ? 'T' : c[0]!);
+export const canSplitPair = (cards: string[]) => cards.length === 2 && splitRank(cards[0]!) === splitRank(cards[1]!);
 /** What a finished hand pays, as a multiple of the stake (the stake included). */
 export const BJ_PAYS: Record<BjResult, number> = { blackjack: 2.5, win: 2, dealer_bust: 2, push: 1, lose: 0, bust: 0, dealer_blackjack: 0 };
 
@@ -53,7 +60,7 @@ export const BJ_PAYS: Record<BjResult, number> = { blackjack: 2.5, win: 2, deale
  */
 export const SEAL_MAX = 10;
 export const SEAL_STEP = 0.1;
-export const SEAL_LOSS = 3;
+export const SEAL_LOSS = 2;
 const WINS: BjResult[] = ['blackjack', 'win', 'dealer_bust'];
 const LOSSES: BjResult[] = ['lose', 'bust', 'dealer_blackjack'];
 /** What a settled hand pays (stake included) with this many Dark Seal stacks. */
@@ -122,7 +129,7 @@ export class Casino {
         fields: [
           {
             name: '🃏 Blackjack',
-            value: `Beat the dealer without going over 21. **Hit**, **Stand** or **Double** (one more card, twice the bet). Blackjack pays **3:2**, a win **2×**, a tie gets your bet back. The dealer stands on soft 17, and **your 21 beats the dealer's 21**.\n🩸 **Dark Seal**: every win is a stack, every loss takes ${SEAL_LOSS}. Each stack adds 10% to your winnings, up to ${SEAL_MAX} (×2). You have **${this.seal(userId)}**.`,
+            value: `Beat the dealer without going over 21. **Hit**, **Stand**, **Double** (one more card, twice the bet) or **Split** a pair into two hands (once; split aces get one card each). Blackjack pays **3:2**, a win **2×**, a tie gets your bet back. The dealer stands on soft 17, and **your 21 beats the dealer's 21**.\n🩸 **Dark Seal**: every win is a stack, every loss takes ${SEAL_LOSS}. Each stack adds 10% to your winnings, up to ${SEAL_MAX} (×2). You have **${this.seal(userId)}**.`,
             inline: false,
           },
           {
@@ -132,7 +139,7 @@ export class Casino {
               `🛡️ **${SYM.W.short}** is wild (reels 2–4)`,
               `🌗 **${SYM.TE.short}** (rare, reels 2–4): its whole reel turns wild and that spin's wins are **×${TWILIGHT_MULT}**`,
               `⚡ **${SYM.FU.short}** (about 1 spin in 45): lightning turns ${FULMINATION_STRIKES} random squares into Guardian Angels`,
-              `🔨 **${SYM.AN.short}** (any reel, about 1 spin in 370): nothing on the spin it lands, then it stays on that square as a wild for your next **${ANVIL_SPINS} spins**`,
+              `🔨 **${SYM.AN.short}** (any reel, about 1 spin in 115, as rare as Gambler's Blade): nothing on the spin it lands, then it stays on that square as a wild for your next **${ANVIL_SPINS} spins**`,
               `🗡️ **${SYM.GB.short}** (the rarest symbol, about 1 spin in 115): that spin pays nothing, then your next **${BLADE_SPINS} spins are free** at that bet with the middle row of reels 3–5 locked to Guardian Angels`,
               `🔨 **${SYM.BF.short} → ${SYM.PX.short} → ${SYM.CL.short}** on reels 1–3 of a line builds an **Infinity Edge**: ${RECIPE_PAY / 10}×`,
               `🎁 **${SYM.SC.short}** ×3 / ×4 / ×5 anywhere: ${FREE_SPINS[3]} / ${FREE_SPINS[4]} / ${FREE_SPINS[5]} free spins, wins ×${FREE_MULT}`,
@@ -420,7 +427,7 @@ export class Casino {
   async bjStart(guildId: string | null, channelId: string | null, userId: string, amountInput: string): Promise<{ id: number; reply: Reply }> {
     this.checkChannel(guildId, channelId);
     const bet = this.stake(userId, amountInput);
-    const s: BjState = { p: [this.card(), this.card()], d: [this.card(), this.card()] };
+    const s: BjState = { p: [this.card(), this.card()], d: [this.card(), this.card()], base: bet };
     const id = this.repo.casinoStart({ kind: 'blackjack', guild_id: guildId, channel_id: channelId, user_id: userId, bet, state: JSON.stringify(s) }, START_POINTS, this.now());
     if (id === null) throw new CasinoError("You don't have that many points.");
     if (isBlackjack(s.p) || isBlackjack(s.d)) {
@@ -430,14 +437,39 @@ export class Casino {
     return { id, reply: await this.bjReply(this.repo.casinoGet(id)!) };
   }
 
-  /** Hit, stand or double. Only the player can; finished hands don't move. */
-  async bjAction(id: number, userId: string, action: 'h' | 's' | 'd'): Promise<Reply> {
+  /** Hit, stand, double or split. Only the player can; finished hands don't move. */
+  async bjAction(id: number, userId: string, action: 'h' | 's' | 'd' | 'p'): Promise<Reply> {
     const g = this.repo.casinoGet(id);
     if (!g || g.kind !== 'blackjack') throw new CasinoError('That hand is gone.');
     if (g.user_id !== userId) throw new CasinoError("That's not your hand. Open your own with `$casino`.");
     if (g.status !== 'playing') return this.bjReply(g);
     const s = JSON.parse(g.state) as BjState;
-    if (action === 'd') {
+    s.base ??= s.doubled ? g.bet / 2 : g.bet;
+    const base = s.base;
+    if (action === 'p') {
+      // split: two hands from the pair, a card each, another opening bet on the second
+      if (s.split || s.doubled || !canSplitPair(s.p)) throw new CasinoError('You can only split two cards of the same rank (or two worth 10), once.');
+      s.split = { hands: [[s.p[0]!, this.card()], [s.p[1]!, this.card()]], doubled: [false, false], active: 0 };
+      if (!this.repo.casinoRaise(id, userId, base, JSON.stringify(s), this.now())) throw new CasinoError(`Splitting needs another ${base.toLocaleString('en-US')} points.`);
+      if (s.p[0]![0] === 'A') s.split.active = 2; // split aces: one card each, both stand
+      this.advanceSplit(id, s);
+    } else if (s.split) {
+      const sp = s.split;
+      const hand = sp.hands[sp.active]!;
+      if (action === 'd') {
+        if (hand.length !== 2 || sp.doubled[sp.active]) throw new CasinoError('You can only double on the first two cards of a hand.');
+        hand.push(this.card());
+        sp.doubled[sp.active] = true;
+        if (!this.repo.casinoRaise(id, userId, base, JSON.stringify(s), this.now())) throw new CasinoError(`Doubling needs another ${base.toLocaleString('en-US')} points.`);
+        sp.active++;
+      } else if (action === 'h') {
+        hand.push(this.card());
+        if (handValue(hand).total >= 21) sp.active++;
+      } else {
+        sp.active++;
+      }
+      this.advanceSplit(id, s);
+    } else if (action === 'd') {
       if (s.p.length !== 2 || s.doubled) throw new CasinoError('You can only double on your first two cards.');
       s.p.push(this.card());
       s.doubled = true;
@@ -453,8 +485,46 @@ export class Casino {
     return await this.bjReply(this.repo.casinoGet(id)!);
   }
 
+  /** After a split move: skip hands already on 21, finish when both are played, else save. */
+  private advanceSplit(id: number, s: BjState): void {
+    const sp = s.split!;
+    while (sp.active < 2 && handValue(sp.hands[sp.active]!).total >= 21) sp.active++;
+    if (sp.active >= 2) this.finishSplit(id, s);
+    else this.repo.casinoUpdate(id, JSON.stringify(s), this.now());
+  }
+
+  /**
+   * Both split hands played: the dealer draws (unless both bust), each hand is paid on its own
+   * (21 after a split is a normal win, not a blackjack), and every hand moves the Dark Seal.
+   */
+  private finishSplit(id: number, s: BjState): void {
+    const sp = s.split!;
+    const g = this.repo.casinoGet(id)!;
+    const base = s.base ?? g.bet / 2;
+    if (!sp.hands.every((h) => handValue(h).total > 21)) {
+      while (handValue(s.d).total < 17) s.d.push(this.card());
+    }
+    const dealer = handValue(s.d).total;
+    sp.results = sp.hands.map((h): BjResult => {
+      const me = handValue(h).total;
+      if (me > 21) return 'bust';
+      if (dealer > 21) return 'dealer_bust';
+      return me > dealer || (me === 21 && dealer === 21) ? 'win' : me === dealer ? 'push' : 'lose';
+    });
+    sp.active = 2;
+    const before = this.seal(g.user_id);
+    const payout = sp.results.reduce((n, r, i) => n + bjPayout(base * (sp.doubled[i] ? 2 : 1), r, before), 0);
+    const delta = sp.results.reduce((n, r) => n + (WINS.includes(r) ? 1 : LOSSES.includes(r) ? -SEAL_LOSS : 0), 0);
+    const after = Math.max(0, Math.min(SEAL_MAX, before + delta));
+    s.result = payout > g.bet ? 'win' : payout === g.bet ? 'push' : 'lose';
+    s.seal = before;
+    s.sealChange = after - before;
+    if (this.repo.casinoSettle(id, JSON.stringify(s), payout, this.now())) this.repo.setKv(`darkseal:${g.user_id}`, String(after));
+  }
+
   /** The dealer plays (unless the player bust), then the hand is paid. */
   private finish(id: number, s: BjState): void {
+    if (s.split) return this.finishSplit(id, s); // idle split hands: whatever is left stands
     const me = handValue(s.p).total;
     if (me > 21) s.result = 'bust';
     else {
@@ -495,13 +565,26 @@ export class Casino {
     // Dark Seal: what the hand was played with, and (when done) how it moved
     const stacksNow = this.seal(g.user_id);
     const seal = done ? { stacks: (s.seal ?? 0) + (s.sealChange ?? 0), max: SEAL_MAX, change: s.sealChange ?? 0 } : { stacks: stacksNow, max: SEAL_MAX, change: null };
+    const sp = s.split;
+    const base = s.base ?? (s.doubled ? g.bet / 2 : g.bet);
+    const handWord: Partial<Record<BjResult, string>> = { win: 'WIN', dealer_bust: 'WIN', push: 'PUSH', lose: 'LOSE', bust: 'BUST' };
+    const splitBanner = done && sp
+      ? net > 0 ? { text: `SPLIT · +${fmt(net)}`, mood: 'win' as const } : net === 0 ? { text: 'SPLIT · PUSH', mood: 'push' as const } : { text: `SPLIT · −${fmt(-net)}`, mood: 'lose' as const }
+      : null;
     const png = await renderBlackjack({
       dealer: s.d,
       player: s.p,
       hideHole: !done,
       dealerLabel: done ? `DEALER · ${valText(s.d)}` : 'DEALER',
       playerLabel: `YOU · ${valText(s.p)}${s.doubled ? ' · DOUBLED' : ''}`,
-      banner: done && s.result ? banner[s.result] : null,
+      ...(sp ? {
+        hands: sp.hands.map((h, i) => ({
+          cards: h,
+          label: `HAND ${i + 1} · ${valText(h)}${sp.doubled[i] ? ' · DOUBLED' : ''}${done && sp.results ? ` · ${handWord[sp.results[i]!] ?? ''}` : ''}`,
+          active: !done && sp.active === i,
+        })),
+      } : {}),
+      banner: splitBanner ?? (done && s.result ? banner[s.result] : null),
       seal,
     }).catch((e) => {
       this.log(`casino: blackjack image failed: ${(e as Error).message}`);
@@ -513,14 +596,25 @@ export class Casino {
     const sealLine = done && s.sealChange
       ? `🩸 Dark Seal ${s.sealChange > 0 ? `+${s.sealChange}` : s.sealChange} → **${seal.stacks}/${SEAL_MAX}** stacks (wins +${seal.stacks * 10}%)`
       : !done ? `🩸 Dark Seal **${stacksNow}/${SEAL_MAX}**: a win here pays +${stacksNow * 10}%` : '';
-    const canDouble = !done && s.p.length === 2 && !s.doubled && this.balance(g.user_id) >= g.bet;
+    const active = sp && !done ? sp.hands[sp.active] : null;
+    const canDouble = !done && this.balance(g.user_id) >= base && (sp ? !!active && active.length === 2 && !sp.doubled[sp.active] : s.p.length === 2 && !s.doubled);
+    const canSplit = !done && !sp && !s.doubled && canSplitPair(s.p) && this.balance(g.user_id) >= base;
+    // after a split: a line per hand
+    const splitLines = done && sp?.results
+      ? sp.results.map((r, i) => {
+          const stake = base * (sp.doubled[i] ? 2 : 1);
+          const paid = bjPayout(stake, r, s.seal ?? 0);
+          return `Hand ${i + 1}: ${r === 'push' ? `↩️ push, ${fmt(stake)} back` : paid > 0 ? `✅ won **${fmt(paid)}**` : `${r === 'bust' ? '💥 bust' : '❌ lost'} −${fmt(stake)}`}`;
+        }).concat(`Total: ${net >= 0 ? `won **${fmt(g.payout ?? 0)}**` : `−${fmt(-net)}`}${net > 0 && (s.seal ?? 0) > 0 ? ` (Dark Seal +${(s.seal ?? 0) * 10}%)` : ''}`).join('\n')
+      : sp && !done ? `Playing hand ${sp.active + 1} of 2` : '';
     return {
       embed: {
-        title: `🃏 Blackjack${s.doubled ? ' · doubled' : ''}`,
+        title: `🃏 Blackjack${sp ? ' · split' : s.doubled ? ' · doubled' : ''}`,
         color: !done ? 0x5865f2 : (g.payout ?? 0) > g.bet ? 0x3fb950 : g.payout === g.bet ? 0x8b949e : 0xf85149,
         description: [
           `<@${g.user_id}> bet **${fmt(g.bet)}**`,
-          done && s.result ? `${result[s.result]}${s.auto ? ' *(stood after 10 min idle)*' : ''}` : '',
+          done && s.result && !sp ? `${result[s.result]}${s.auto ? ' *(stood after 10 min idle)*' : ''}` : '',
+          splitLines ? `${splitLines}${done && s.auto ? ' *(stood after 10 min idle)*' : ''}` : '',
           textHands,
           sealLine,
           done ? `-# ${fmt(this.balance(g.user_id))} points left` : '',
@@ -531,13 +625,14 @@ export class Casino {
       files: png ? [{ name: 'blackjack.png', data: png }] : [],
       clearAttachments: true,
       components: done
-        ? [this.againRow('bja', g.user_id, Math.round(s.doubled ? g.bet / 2 : g.bet), '🃏 Deal again')]
+        ? [this.againRow('bja', g.user_id, Math.round(base), '🃏 Deal again')]
         : [{
             type: 1,
             components: [
               { type: 2, style: 1, label: 'Hit', custom_id: `${CASINO_PREFIX}h:${g.id}` },
               { type: 2, style: 2, label: 'Stand', custom_id: `${CASINO_PREFIX}s:${g.id}` },
-              { type: 2, style: 3, label: `Double · ${fmt(g.bet)}`, custom_id: `${CASINO_PREFIX}d:${g.id}`, disabled: !canDouble },
+              { type: 2, style: 3, label: `Double · ${fmt(base)}`, custom_id: `${CASINO_PREFIX}d:${g.id}`, disabled: !canDouble },
+              ...(sp ? [] : [{ type: 2, style: 1, label: `Split · ${fmt(base)}`, custom_id: `${CASINO_PREFIX}p:${g.id}`, disabled: !canSplit }]),
             ],
           }],
     };

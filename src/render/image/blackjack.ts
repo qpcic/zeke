@@ -15,6 +15,8 @@ export interface BlackjackView {
   hideHole: boolean;      // dealer's second card face down (hand still being played)
   dealerLabel: string;    // e.g. "DEALER · 17" or "DEALER"
   playerLabel: string;    // e.g. "YOU · 20 SOFT"
+  /** After a split: both hands (instead of `player`), the one being played marked */
+  hands?: { cards: string[]; label: string; active: boolean }[];
   banner: { text: string; mood: 'win' | 'push' | 'lose' | 'blackjack' } | null;
   seal: { stacks: number; max: number; change: number | null };
 }
@@ -104,7 +106,8 @@ function row(ctx: SKRSContext2D, cards: (string | null)[], y: number) {
 export async function renderBlackjack(v: BlackjackView): Promise<Buffer> {
   ensureFonts();
   const bannerH = v.banner ? 46 : 0;
-  const H = PAD + bannerH + 26 + CARD_H + 26 + 26 + CARD_H + 22 + 30 + PAD;
+  const hands = v.hands ?? [{ cards: v.player, label: v.playerLabel, active: false }];
+  const H = PAD + bannerH + 26 + CARD_H + hands.length * (26 + 26 + CARD_H) + 22 + 30 + PAD;
   const canvas = createCanvas(W, H);
   const ctx = canvas.getContext('2d');
   // table: dark felt with a soft spotlight
@@ -128,20 +131,39 @@ export async function renderBlackjack(v: BlackjackView): Promise<Buffer> {
     ctx.fillText(v.banner.text, W / 2, y + 26);
     y += bannerH;
   }
-  const label = (text: string, ly: number) => {
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  const label = (text: string, ly: number, active = false) => {
+    ctx.fillStyle = active ? C.gold : 'rgba(255,255,255,0.85)';
     ctx.font = font(700, 17);
     ctx.textAlign = 'left';
-    ctx.fillText(text, PAD, ly);
+    let x = PAD;
+    if (active) {
+      // a drawn arrow (the font may not have ▶)
+      ctx.beginPath();
+      ctx.moveTo(x, ly - 13); ctx.lineTo(x + 11, ly - 6.5); ctx.lineTo(x, ly);
+      ctx.closePath();
+      ctx.fill();
+      x += 18;
+    }
+    ctx.fillText(text, x, ly);
   };
   label(v.dealerLabel, y + 18);
   y += 26;
   row(ctx, v.dealer.map((c, i) => (v.hideHole && i === 1 ? null : c)), y);
-  y += CARD_H + 26;
-  label(v.playerLabel, y + 18);
-  y += 26;
-  row(ctx, v.player, y);
-  y += CARD_H + 22;
+  y += CARD_H;
+  for (const h of hands) {
+    y += 26;
+    label(h.label, y + 18, h.active);
+    y += 26;
+    if (h.active) {
+      // a soft gold glow behind the hand being played
+      ctx.fillStyle = 'rgba(245,197,66,0.12)';
+      rounded(ctx, PAD - 8, y - 8, W - 2 * PAD + 16, CARD_H + 16, 12);
+      ctx.fill();
+    }
+    row(ctx, h.cards, y);
+    y += CARD_H;
+  }
+  y += 22;
 
   // Dark Seal: one pip per stack
   ctx.font = font(700, 16);

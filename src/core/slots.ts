@@ -28,8 +28,9 @@
  * Gambler's Blade lands about one spin in 115 (rarer than the Crown, at most one a grid); its 5
  * boosted spins are worth ~19× the bet. Fulmination lands about one spin in ~45 (~5× the bet).
  * All in: ~101% back on average (Blade ~17%); the rare items and specials were made ~30–37% rarer
- * to get there. Stat Anvil (2026-12-05) lands about one spin in 370 and is worth ~10–11× the bet
- * over its 10 locked spins: with it the return is ~105% (simulated, 2.5M spins; ~102.5% without). Some win on ~60% of spins (mostly small), Twilight's Edge one in ~56, free spins
+ * to get there. Stat Anvil lands about one spin in 115 since 2026-12-06 (as rare as Gambler's
+ * Blade; it was one in 370 at ~+2.5% return) and is worth ~10–11× the bet over its 10 locked spins:
+ * the return is now ~110% (estimated from the one-in-370 simulation, not re-simulated). Some win on ~60% of spins (mostly small), Twilight's Edge one in ~56, free spins
  * one in ~145, the jackpot one in ~25,000 (simulated, 3M spins).
  */
 
@@ -72,7 +73,7 @@ export const SYMBOLS: SlotSymbol[] = [
   { key: 'FU', id: 447119, name: 'Lightning Rod', short: 'Lightning Rod', weight: 0.18, prismatic: true },
   // special: Stat Anvil, any reel, at most one per grid. 'AN' = just landed (inert that spin);
   // 'SA' = locked on its square as a wild for the next ANVIL_SPINS spins (never drawn, weight 0)
-  { key: 'AN', id: 220000, name: 'Stat Anvil', short: 'Stat Anvil', weight: 0.02, prismatic: true },
+  { key: 'AN', id: 220000, name: 'Stat Anvil', short: 'Stat Anvil', weight: 0.065, prismatic: true },
   { key: 'SA', id: 220000, name: 'Stat Anvil', short: 'Stat Anvil', weight: 0 },
   // special: lands on reels 2–4; its whole reel turns wild and every win that spin is ×2 (×4 with two…)
   { key: 'TE', id: 447121, name: "Twilight's Edge", short: "Twilight's Edge", weight: 0.2268, prismatic: true },

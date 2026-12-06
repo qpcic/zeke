@@ -12,9 +12,12 @@ const FILL = 'LS PX CL ZH IE';
 test("slots: Demon King's Crown is the rarest item and the top prize", () => {
   const paying = SYMBOLS.filter((x) => x.pays);
   const crown = paying.find((x) => x.key === 'DK')!;
-  // every other item is more common (Gambler's Blade is a special, not an item that pays: it's rarer)
-  for (const x of SYMBOLS.filter((y) => y.key !== 'DK' && y.key !== 'GB')) assert.ok(x.weight > crown.weight, `${x.key} is rarer than the Crown`);
-  assert.ok(SYMBOLS.every((x) => x.key === 'GB' || x.weight > SYM.GB.weight), "Gambler's Blade is the rarest symbol");
+  // every other drawn symbol is more common; Gambler's Blade and Stat Anvil are specials (no line
+  // pays) and rarer; 'SA' (an Anvil locked in place) is never drawn
+  const specials = ['DK', 'GB', 'AN'];
+  for (const x of SYMBOLS.filter((y) => !specials.includes(y.key) && y.weight > 0)) assert.ok(x.weight > crown.weight, `${x.key} is rarer than the Crown`);
+  assert.ok(SYMBOLS.every((x) => x.weight === 0 || x.weight >= SYM.GB.weight), "Gambler's Blade is the rarest symbol");
+  assert.equal(SYM.AN.weight, SYM.GB.weight, 'Stat Anvil is as rare as Gambler\'s Blade');
   for (const x of paying.filter((y) => y.key !== 'DK')) assert.ok(x.pays![2] < crown.pays![2], `${x.key} pays more than the Crown`);
   assert.equal(paying.length, 18, "Gambler's Blade is special, it has no line pays");
 });

@@ -73,7 +73,7 @@ export async function onCasinoComponent(service: Service, i: ButtonInteraction |
       await i.reply({ ...payload(service.bets.pointsReply(i.guildId ?? '', i.user.id)), flags: MessageFlags.Ephemeral });
       return;
     }
-    if (kind === 'h' || kind === 's' || kind === 'd') {
+    if (kind === 'h' || kind === 's' || kind === 'd' || kind === 'p') {
       await i.deferUpdate();
       await i.editReply(editPayload(await casino.bjAction(Number(a), i.user.id, kind)));
       return;
