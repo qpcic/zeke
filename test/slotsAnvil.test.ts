@@ -53,9 +53,10 @@ test('Stat Anvil: locked squares are forced, at most one lands per grid, none in
       found = true;
       const [reel, row] = r.anvils[0]!;
       assert.equal(r.base.grid[reel]![row], r.base.twilight.includes(reel) ? 'W' : 'AN');
-      // it spawns a second anvil on a different square
+      // it spawns ANVIL_COPIES - 1 more anvils on other, distinct squares
       assert.equal(r.anvilSpawned.length, r.anvils.length * (ANVIL_COPIES - 1));
       for (const [x, y] of r.anvilSpawned) assert.ok(!(x === reel && y === row), 'spawned on another square');
+      assert.equal(new Set(r.anvilSpawned.map(([x, y]) => `${x},${y}`)).size, r.anvilSpawned.length, 'no two on one square');
     }
   }
   assert.ok(found, 'an anvil lands within 20k spins');

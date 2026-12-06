@@ -3,7 +3,7 @@ import type { CasinoRow, Repo } from '../db/repo.ts';
 import { renderBlackjack } from '../render/image/blackjack.ts';
 import { renderCoin } from '../render/image/coin.ts';
 import { renderSlots } from '../render/image/slots.ts';
-import { ANVIL_SPINS, BLADE_LOCK, BLADE_SPINS, FULMINATION_STRIKES, evaluate, REELS, ROWS, type Grid, FREE_MULT, FREE_SPINS, JACKPOT_EVERY, TWILIGHT_MULT, JACKPOT_SCATTERS, lineName, MIN_BET, play, POT_SEED, POT_SHARE, RECIPE_PAY, SYM, SYMBOLS } from './slots.ts';
+import { ANVIL_COPIES, ANVIL_SPINS, BLADE_LOCK, BLADE_SPINS, FULMINATION_STRIKES, evaluate, REELS, ROWS, type Grid, FREE_MULT, FREE_SPINS, JACKPOT_EVERY, TWILIGHT_MULT, JACKPOT_SCATTERS, lineName, MIN_BET, play, POT_SEED, POT_SHARE, RECIPE_PAY, SYM, SYMBOLS } from './slots.ts';
 import { parseAmount, START_POINTS } from './bets.ts';
 import type { LogPoster, Reply } from './service.ts';
 
@@ -145,7 +145,7 @@ export class Casino {
               `🎲 **${SYM.W.short}** is wild (reels 2–4)`,
               `🌗 **${SYM.TE.short}** (rare, reels 2–4): its whole reel turns wild and that spin's wins are **×${TWILIGHT_MULT}**`,
               `⚡ **${SYM.FU.short}** (about 1 spin in 45): lightning turns ${FULMINATION_STRIKES} random squares into ${SYM.W.short}s`,
-              `🔨 **${SYM.AN.short}** (any reel, about 1 spin in 115, as rare as Gambler's Blade): nothing on the spin it lands, then it and a second anvil on a random square stay as wilds for your next **${ANVIL_SPINS} spins**`,
+              `🔨 **${SYM.AN.short}** (any reel, about 1 spin in 115, as rare as Gambler's Blade): nothing on the spin it lands, then it and ${ANVIL_COPIES - 1} more anvils on random squares stay as wilds for your next **${ANVIL_SPINS} spins**`,
               `🗡️ **${SYM.GB.short}** (the rarest symbol, about 1 spin in 115): that spin pays nothing, then your next **${BLADE_SPINS} spins are free** at that bet with the middle row of reels 3–5 locked to ${SYM.W.short}s`,
               `🔨 **${SYM.BF.short} → ${SYM.PX.short} → ${SYM.CL.short}** on reels 1–3 of a line builds an **Infinity Edge**: ${RECIPE_PAY / 10}×`,
               `🎁 **${SYM.SC.short}** ×3 / ×4 / ×5 anywhere: ${FREE_SPINS[3]} / ${FREE_SPINS[4]} / ${FREE_SPINS[5]} free spins, wins ×${FREE_MULT}`,
@@ -326,7 +326,7 @@ export class Casino {
     const square = ([reel, row]: [number, number]) => `reel ${reel + 1} ${['top', 'middle', 'bottom'][row]}`;
     const anvilLine = [
       ...(r.anvils.length
-        ? [`🔨 **${SYM.AN.short}!** Two anvils lock on ${[...r.anvils, ...r.anvilSpawned].map(square).join(' and ')} as wilds for your next **${ANVIL_SPINS} spins**`]
+        ? [`🔨 **${SYM.AN.short}!** ${r.anvils.length + r.anvilSpawned.length} anvils lock on ${[...r.anvils, ...r.anvilSpawned].map(square).join(', ').replace(/, ([^,]*)$/, ' and $1')} as wilds for your next **${ANVIL_SPINS} spins**`]
         : []),
       ...(locks.length ? [`🔨 ${SYM.AN.short} wild${locks.length > 1 ? 's' : ''}: ${locks.map((a) => `${square(a.cell)} (${a.left - 1 ? `${a.left - 1} left` : 'last spin'})`).join(' · ')}`] : []),
     ].join('\n');

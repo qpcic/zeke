@@ -14,8 +14,8 @@
  *   Angels.
  * - Lightning Rod (Arena prismatic, one per grid): lightning turns 3 random squares into Guardian
  *   Angels for that spin.
- * - Stat Anvil (one per grid, any reel): does nothing on the spin it lands on, then it and a second
- *   anvil it spawns on a random square (ANVIL_COPIES) stay locked as wilds for the player's next
+ * - Stat Anvil (one per grid, any reel): does nothing on the spin it lands on, then it and the extra
+ *   anvils it spawns on random squares (ANVIL_COPIES in all) stay locked as wilds for the player's next
  *   ANVIL_SPINS spins (paid or Gambler's Blade
  *   spins; free spin rounds don't use or count it).
  * - Twilight's Edge (Arena prismatic, reels 2–4): its whole reel turns wild and that spin's wins
@@ -95,7 +95,7 @@ const isWild = (k: SymKey) => k === 'W' || k === 'TE' || k === 'SA';
 /** Stat Anvil: spins a landed anvil stays locked as a wild. */
 export const ANVIL_SPINS = 10;
 /** Stat Anvil: how many locked wilds one landing anvil gives (its own square + random others). */
-export const ANVIL_COPIES = 2;
+export const ANVIL_COPIES = 4;
 /** Twilight's Edge: each one that lands doubles that spin's wins. */
 export const TWILIGHT_MULT = 2;
 export const RECIPE: SymKey[] = ['BF', 'PX', 'CL'];
@@ -242,7 +242,7 @@ export interface PlayResult {
   blade: boolean;
   /** Stat Anvils that landed this spin (they lock from the next spin on). */
   anvils: [number, number][];
-  /** The second anvil each landing one spawns: a random other square, locked the same way. */
+  /** The extra anvils each landing one spawns: random other squares, locked the same way. */
   anvilSpawned: [number, number][];
 }
 
@@ -251,7 +251,7 @@ export function play(rng: () => number, opts: { boosted?: boolean; anvils?: [num
   const drawn = drawGrid(rng, { ...(opts.boosted ? { blade: false, locked: true } : {}), anvils: opts.anvils });
   const anvils: [number, number][] = [];
   drawn.forEach((col, reel) => col.forEach((k, row) => { if (k === 'AN') anvils.push([reel, row]); }));
-  // each landing Stat Anvil spawns a second one on a random square (not its own, not one already
+  // each landing Stat Anvil spawns ANVIL_COPIES - 1 more on random squares (not its own, not one already
   // locked); both lock as wilds from the next spin, the same way
   const anvilSpawned: [number, number][] = [];
   const taken = (r: number, w: number) =>
