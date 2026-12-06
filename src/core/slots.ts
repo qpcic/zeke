@@ -14,8 +14,9 @@
  *   Angels.
  * - Lightning Rod (Arena prismatic, one per grid): lightning turns 3 random squares into Guardian
  *   Angels for that spin.
- * - Stat Anvil (one per grid, any reel): does nothing on the spin it lands on, then stays locked
- *   on that square as a wild for the player's next ANVIL_SPINS spins (paid or Gambler's Blade
+ * - Stat Anvil (one per grid, any reel): does nothing on the spin it lands on, then it and a second
+ *   anvil it spawns on a random square (ANVIL_COPIES) stay locked as wilds for the player's next
+ *   ANVIL_SPINS spins (paid or Gambler's Blade
  *   spins; free spin rounds don't use or count it).
  * - Twilight's Edge (Arena prismatic, reels 2–4): its whole reel turns wild and that spin's wins
  *   are doubled (two Edges ×4, three ×8).
@@ -93,6 +94,8 @@ const wildReel = (reel: number) => reel >= 1 && reel <= 3;
 const isWild = (k: SymKey) => k === 'W' || k === 'TE' || k === 'SA';
 /** Stat Anvil: spins a landed anvil stays locked as a wild. */
 export const ANVIL_SPINS = 10;
+/** Stat Anvil: how many locked wilds one landing anvil gives (its own square + random others). */
+export const ANVIL_COPIES = 2;
 /** Twilight's Edge: each one that lands doubles that spin's wins. */
 export const TWILIGHT_MULT = 2;
 export const RECIPE: SymKey[] = ['BF', 'PX', 'CL'];
@@ -239,6 +242,8 @@ export interface PlayResult {
   blade: boolean;
   /** Stat Anvils that landed this spin (they lock from the next spin on). */
   anvils: [number, number][];
+  /** The second anvil each landing one spawns: a random other square, locked the same way. */
+  anvilSpawned: [number, number][];
 }
 
 /** A paid spin and any free spins it triggers. */
@@ -246,10 +251,20 @@ export function play(rng: () => number, opts: { boosted?: boolean; anvils?: [num
   const drawn = drawGrid(rng, { ...(opts.boosted ? { blade: false, locked: true } : {}), anvils: opts.anvils });
   const anvils: [number, number][] = [];
   drawn.forEach((col, reel) => col.forEach((k, row) => { if (k === 'AN') anvils.push([reel, row]); }));
+  // each landing Stat Anvil spawns a second one on a random square (not its own, not one already
+  // locked); both lock as wilds from the next spin, the same way
+  const anvilSpawned: [number, number][] = [];
+  const taken = (r: number, w: number) =>
+    [...anvils, ...anvilSpawned, ...(opts.anvils ?? [])].some(([x, y]) => x === r && y === w);
+  for (let i = 0; i < anvils.length * ANVIL_COPIES - anvils.length; i++) {
+    const open: [number, number][] = [];
+    for (let r = 0; r < REELS; r++) for (let w = 0; w < ROWS; w++) if (!taken(r, w)) open.push([r, w]);
+    if (open.length) anvilSpawned.push(open[Math.floor(rng() * open.length)]!);
+  }
   const base = evaluate(drawn, fulminate(drawn, rng));
   const free = { spins: 0, pay: 0, best: null as SpinResult | null, bestPay: 0 };
   // Gambler's Blade: this spin pays nothing (no lines, free spins or jackpot); the boost comes next
-  if (base.grid.some((col) => col.includes('GB'))) return { base, free, jackpot: false, pay: 0, blade: true, anvils };
+  if (base.grid.some((col) => col.includes('GB'))) return { base, free, jackpot: false, pay: 0, blade: true, anvils, anvilSpawned };
   // only a paid spin (the grid the post shows) can win the jackpot; free and boosted spins can't
   const jackpot = !opts.boosted && base.scatters >= JACKPOT_SCATTERS;
   let left = base.scatters >= 3 ? FREE_SPINS[Math.min(base.scatters, 5)]! : 0;
@@ -263,7 +278,7 @@ export function play(rng: () => number, opts: { boosted?: boolean; anvils?: [num
     if (p > free.bestPay) { free.bestPay = p; free.best = s; }
     if (s.scatters >= 3) left += FREE_RETRIGGER;
   }
-  return { base, free, jackpot, pay: base.pay + free.pay, blade: false, anvils };
+  return { base, free, jackpot, pay: base.pay + free.pay, blade: false, anvils, anvilSpawned };
 }
 
 export const lineName = (w: LineWin) => (w.key === 'recipe' ? 'Infinity Edge recipe' : `${SYM[w.key].short} ×${w.count}`);

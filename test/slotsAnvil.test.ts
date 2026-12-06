@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ANVIL_SPINS, drawGrid, evaluate, play, SYM, type Grid } from '../src/core/slots.ts';
+import { ANVIL_COPIES, ANVIL_SPINS, drawGrid, evaluate, play, SYM, type Grid } from '../src/core/slots.ts';
 import { mulberry32 } from '../src/dev/mockRiot.ts';
 import { setup } from './helpers.ts';
 
@@ -53,6 +53,9 @@ test('Stat Anvil: locked squares are forced, at most one lands per grid, none in
       found = true;
       const [reel, row] = r.anvils[0]!;
       assert.equal(r.base.grid[reel]![row], r.base.twilight.includes(reel) ? 'W' : 'AN');
+      // it spawns a second anvil on a different square
+      assert.equal(r.anvilSpawned.length, r.anvils.length * (ANVIL_COPIES - 1));
+      for (const [x, y] of r.anvilSpawned) assert.ok(!(x === reel && y === row), 'spawned on another square');
     }
   }
   assert.ok(found, 'an anvil lands within 20k spins');
