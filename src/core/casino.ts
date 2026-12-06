@@ -145,7 +145,7 @@ export class Casino {
               `🎲 **${SYM.W.short}** is wild (reels 2–4)`,
               `🌗 **${SYM.TE.short}** (rare, reels 2–4): its whole reel turns wild and that spin's wins are **×${TWILIGHT_MULT}**`,
               `⚡ **${SYM.FU.short}** (about 1 spin in 45): lightning turns ${FULMINATION_STRIKES} random squares into ${SYM.W.short}s`,
-              `🔨 **${SYM.AN.short}** (any reel, about 1 spin in 115, as rare as Gambler's Blade): nothing on the spin it lands, then it stays on that square as a wild for your next **${ANVIL_SPINS} spins**`,
+              `🔨 **${SYM.AN.short}** (any reel, about 1 spin in 115, as rare as Gambler's Blade): nothing on the spin it lands, then it and a second anvil on a random square stay as wilds for your next **${ANVIL_SPINS} spins**`,
               `🗡️ **${SYM.GB.short}** (the rarest symbol, about 1 spin in 115): that spin pays nothing, then your next **${BLADE_SPINS} spins are free** at that bet with the middle row of reels 3–5 locked to ${SYM.W.short}s`,
               `🔨 **${SYM.BF.short} → ${SYM.PX.short} → ${SYM.CL.short}** on reels 1–3 of a line builds an **Infinity Edge**: ${RECIPE_PAY / 10}×`,
               `🎁 **${SYM.SC.short}** ×3 / ×4 / ×5 anywhere: ${FREE_SPINS[3]} / ${FREE_SPINS[4]} / ${FREE_SPINS[5]} free spins, wins ×${FREE_MULT}`,
@@ -306,7 +306,7 @@ export class Casino {
     // Stat Anvils: the locked ones used up a spin; new ones lock from the next spin
     const anvilsNext = [
       ...locks.map((a) => ({ ...a, left: a.left - 1 })).filter((a) => a.left > 0 && !r.anvils.some(([x, y]) => x === a.cell[0] && y === a.cell[1])),
-      ...r.anvils.map((cell) => ({ cell, left: ANVIL_SPINS })),
+      ...[...r.anvils, ...r.anvilSpawned].map((cell) => ({ cell, left: ANVIL_SPINS })),
     ];
     if (locks.length || r.anvils.length) this.repo.setKv(`anvil:${userId}`, JSON.stringify(anvilsNext));
 
@@ -325,7 +325,9 @@ export class Casino {
       : '';
     const square = ([reel, row]: [number, number]) => `reel ${reel + 1} ${['top', 'middle', 'bottom'][row]}`;
     const anvilLine = [
-      ...r.anvils.map((c) => `🔨 **${SYM.AN.short}!** Locked on ${square(c)} as a wild for your next **${ANVIL_SPINS} spins**`),
+      ...(r.anvils.length
+        ? [`🔨 **${SYM.AN.short}!** Two anvils lock on ${[...r.anvils, ...r.anvilSpawned].map(square).join(' and ')} as wilds for your next **${ANVIL_SPINS} spins**`]
+        : []),
       ...(locks.length ? [`🔨 ${SYM.AN.short} wild${locks.length > 1 ? 's' : ''}: ${locks.map((a) => `${square(a.cell)} (${a.left - 1 ? `${a.left - 1} left` : 'last spin'})`).join(' · ')}`] : []),
     ].join('\n');
     const fulminationLine = r.base.struck.length
