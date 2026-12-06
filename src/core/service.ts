@@ -114,6 +114,8 @@ export interface Reply {
   watch?: { matchId: string; puuid: string };
   /** Edits: drop the images already on the message (a finished bet loses its draft). */
   clearAttachments?: boolean;
+  /** Plain message text above the embed, e.g. a mention that should ping ('' clears it on an edit). */
+  content?: string;
 }
 
 /** If the bot was down at midnight, still post the digest if we come back within this window. */

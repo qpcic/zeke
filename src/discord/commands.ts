@@ -154,6 +154,14 @@ export const commands: RESTPostAPIChatInputApplicationCommandsJSONBody[] = [
     .addBooleanOption((o) => o.setName('anywhere').setDescription('Manage Server: allow the casino in every channel again'))
     .toJSON(),
 
+  new SlashCommandBuilder().setName('coinflip').setDescription('Flip a coin for points: solo, against a player, or open to anyone')
+    .setIntegrationTypes(SERVER_ONLY.integrations).setContexts(SERVER_ONLY.contexts)
+    .addStringOption((o) => o.setName('amount').setDescription('How many: 500, 1k, half or all').setRequired(true).setMaxLength(12))
+    .addUserOption((o) => o.setName('player').setDescription('Duel this player (winner takes both stakes)'))
+    .addBooleanOption((o) => o.setName('open').setDescription('Anyone can take the duel'))
+    .addStringOption((o) => o.setName('side').setDescription('Solo: your call').addChoices({ name: 'Heads', value: 'heads' }, { name: 'Tails', value: 'tails' }))
+    .toJSON(),
+
   new SlashCommandBuilder().setName('pay').setDescription('Send some of your bet points to someone')
     .setIntegrationTypes(SERVER_ONLY.integrations).setContexts(SERVER_ONLY.contexts)
     .addUserOption((o) => o.setName('user').setDescription('Who gets the points').setRequired(true))

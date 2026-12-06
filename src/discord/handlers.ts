@@ -26,6 +26,7 @@ import { BUILD_PREFIX } from '../render/buildEmbed.ts';
 import { onBuildComponent } from './buildComponents.ts';
 
 export const payload = (r: Reply) => ({
+  ...(r.content !== undefined ? { content: r.content } : {}),
   embeds: [r.embed],
   files: r.files.map((f) => new AttachmentBuilder(f.data, { name: f.name })),
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw API component JSON
@@ -55,7 +56,13 @@ function toRequest(i: ChatInputCommandInteraction): CommandRequest {
     callerId: i.user.id,
     targetUserId: o.getUser('user')?.id,
     targetIsBot: o.getUser('user')?.bot ?? false,
-    amount: i.commandName === 'pay' ? o.getString('amount') ?? undefined : undefined,
+    amount: i.commandName === 'pay' || i.commandName === 'coinflip' ? o.getString('amount') ?? undefined : undefined,
+    ...(i.commandName === 'coinflip' ? {
+      targetUserId: o.getUser('player')?.id,
+      targetIsBot: o.getUser('player')?.bot ?? false,
+      coinOpen: o.getBoolean('open') ?? false,
+      coinSide: (o.getString('side') ?? undefined) as 'heads' | 'tails' | undefined,
+    } : {}),
     casinoView: i.commandName === 'casino' && o.getString('view') === 'stats' ? 'stats' : undefined,
     guildId: i.guildId,
     guildName: i.guild?.name,

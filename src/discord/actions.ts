@@ -3,6 +3,7 @@ import { linkedStatus, linkPanel, unlinkedStatus } from './linkPanel.ts';
 import { logPanel, recapPanel } from './recapPanel.ts';
 import { FIVES, FLEX, queueName, UserError, type Reply, type Service } from '../core/service.ts';
 import { BetError } from '../core/bets.ts';
+import { CasinoError } from '../core/casino.ts';
 import type { PlayerRow } from '../db/repo.ts';
 import { COLORS, type Embed } from '../render/embed.ts';
 import { PLATFORM_LABEL } from '../riot/regions.ts';
@@ -12,7 +13,7 @@ import type { LeagueEntryDto } from '../riot/types.ts';
  * Transport-agnostic command logic. Slash commands and $prefix messages both
  * parse into a CommandRequest and render the returned Reply.
  */
-export type CommandName = 'zeke' | 'ladder' | 'champ' | 'analyze' | 'peak' | 'duo' | 'rivals' | 'roles' | 'bets' | 'points' | 'pay' | 'casino' | 'bethistory' | 'betinfo' | 'mmr' | 'link' | 'unlink' | 'mode' | 'profile' | 'recent' | 'live' | 'recap' | 'log' | 'server' | 'graph' | 'daily' | 'weekly' | 'leaderboard' | 'track' | 'scout' | 'help';
+export type CommandName = 'zeke' | 'ladder' | 'champ' | 'analyze' | 'peak' | 'duo' | 'rivals' | 'roles' | 'bets' | 'points' | 'pay' | 'casino' | 'coinflip' | 'bethistory' | 'betinfo' | 'mmr' | 'link' | 'unlink' | 'mode' | 'profile' | 'recent' | 'live' | 'recap' | 'log' | 'server' | 'graph' | 'daily' | 'weekly' | 'leaderboard' | 'track' | 'scout' | 'help';
 
 export interface CommandRequest {
   name: CommandName;
@@ -23,6 +24,9 @@ export interface CommandRequest {
   targetIsBot?: boolean;
   /** /casino view: the lobby (default) or everyone's stats */
   casinoView?: 'stats';
+  /** /coinflip: heads or tails (solo), and a duel open to anyone */
+  coinSide?: 'heads' | 'tails';
+  coinOpen?: boolean;
   /** Channel the command was typed in (the casino channel check). */
   inChannelId?: string | null;
   /** /pay amount: "500", "1k", "half", "all" */
@@ -355,6 +359,22 @@ export async function runCommand(service: Service, req: CommandRequest): Promise
       const casinoCh = service.casinoChannel(g);
       if (casinoCh && req.inChannelId && req.inChannelId !== casinoCh) throw new UserError(`The casino is only open in <#${casinoCh}>.`);
       return service.casino.lobby(req.callerId, p, req.guildId);
+    }
+    case 'coinflip': {
+      // solo (no player), a duel (a player) or open to anyone
+      const g = needGuild();
+      const casinoCh = service.casinoChannel(g);
+      if (casinoCh && req.inChannelId && req.inChannelId !== casinoCh) throw new UserError(`The casino is only open in <#${casinoCh}>.`);
+      if (!req.amount) throw new UserError(`Usage: \`${p}coinflip <amount> [heads|tails]\`, \`${p}coinflip @player <amount>\` or \`${p}coinflip open <amount>\``);
+      try {
+        if (req.targetUserId || req.coinOpen) {
+          return service.casino.coinflipChallenge(g, req.inChannelId ?? null, req.callerId, req.amount, req.targetUserId ?? null, req.targetIsBot);
+        }
+        return await service.casino.coinflipSolo(g, req.inChannelId ?? null, req.callerId, req.amount, req.coinSide ?? 'heads');
+      } catch (e) {
+        if (e instanceof CasinoError) throw new UserError(e.message);
+        throw e;
+      }
     }
     case 'pay':
       try {
