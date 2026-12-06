@@ -142,11 +142,11 @@ export class Casino {
             name: `🎰 Slots · jackpot pot ${fmt(this.pot())}`,
             value: [
               `5 reels, 10 lines; your bet is split over the lines (min ${MIN_BET}). 3, 4 or 5 of an item from the left pay (paytable below).`,
-              `🛡️ **${SYM.W.short}** is wild (reels 2–4)`,
+              `🎲 **${SYM.W.short}** is wild (reels 2–4)`,
               `🌗 **${SYM.TE.short}** (rare, reels 2–4): its whole reel turns wild and that spin's wins are **×${TWILIGHT_MULT}**`,
-              `⚡ **${SYM.FU.short}** (about 1 spin in 45): lightning turns ${FULMINATION_STRIKES} random squares into Guardian Angels`,
+              `⚡ **${SYM.FU.short}** (about 1 spin in 45): lightning turns ${FULMINATION_STRIKES} random squares into ${SYM.W.short}s`,
               `🔨 **${SYM.AN.short}** (any reel, about 1 spin in 115, as rare as Gambler's Blade): nothing on the spin it lands, then it stays on that square as a wild for your next **${ANVIL_SPINS} spins**`,
-              `🗡️ **${SYM.GB.short}** (the rarest symbol, about 1 spin in 115): that spin pays nothing, then your next **${BLADE_SPINS} spins are free** at that bet with the middle row of reels 3–5 locked to Guardian Angels`,
+              `🗡️ **${SYM.GB.short}** (the rarest symbol, about 1 spin in 115): that spin pays nothing, then your next **${BLADE_SPINS} spins are free** at that bet with the middle row of reels 3–5 locked to ${SYM.W.short}s`,
               `🔨 **${SYM.BF.short} → ${SYM.PX.short} → ${SYM.CL.short}** on reels 1–3 of a line builds an **Infinity Edge**: ${RECIPE_PAY / 10}×`,
               `🎁 **${SYM.SC.short}** ×3 / ×4 / ×5 anywhere: ${FREE_SPINS[3]} / ${FREE_SPINS[4]} / ${FREE_SPINS[5]} free spins, wins ×${FREE_MULT}`,
               `💰 **${JACKPOT_SCATTERS}+ ${SYM.SC.short}** on your spin (not in free spins) wins the **jackpot pot** (every spin anywhere adds ${POT_SHARE * 100}%)`,
@@ -279,7 +279,7 @@ export class Casino {
 
   /**
    * One spin (plus any free spins). With Gambler's Blade spins waiting, the spin is one of those:
-   * free, at the Blade's bet, with the middle row of reels 3–5 locked to Guardian Angels.
+   * free, at the Blade's bet, with the middle row of reels 3–5 locked to Wildcards.
    * Otherwise it takes the bet, feeds the pot, pays out; a Blade landing pays nothing and sets up
    * the boosted spins. Renders the grid.
    */

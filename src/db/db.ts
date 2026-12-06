@@ -395,6 +395,20 @@ export const MIGRATIONS: string[] = [
   -- $casino: games only start in this channel when set (NULL = anywhere)
   ALTER TABLE guilds ADD COLUMN casino_channel_id TEXT;
   `,
+  /* 29 */ `
+  -- daily lotto: one draw per server per local day (tickets = the recap's games played)
+  CREATE TABLE lotto_draws (
+    guild_id      TEXT NOT NULL,
+    day_key       TEXT NOT NULL,
+    pot           INTEGER NOT NULL,
+    total_tickets INTEGER NOT NULL,
+    winner_puuid  TEXT,              -- null: nobody linked to win it, the pot rolls over
+    winner_users  TEXT NOT NULL DEFAULT '[]',
+    entries       TEXT NOT NULL,     -- JSON [{puuid, name, tickets, linked}]
+    at            INTEGER NOT NULL,
+    PRIMARY KEY (guild_id, day_key)
+  );
+  `,
 ];
 
 export type DB = DatabaseSync;

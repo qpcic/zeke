@@ -16,6 +16,10 @@ export interface BetRoundRow {
 /** Wallets are per Discord user, kept under one key (the column used to be a server id). */
 export const GLOBAL_WALLET = '*';
 export interface BetRow { round_id: number; user_id: string; side: 'win' | 'loss'; amount: number; payout: number | null; placed_at: number; odds: number }
+export interface LottoDrawRow {
+  guild_id: string; day_key: string; pot: number; total_tickets: number;
+  winner_puuid: string | null; winner_users: string; entries: string; at: number;
+}
 export interface CasinoRow {
   id: number; kind: string; guild_id: string | null; channel_id: string | null; message_id: string | null; user_id: string;
   bet: number; payout: number | null; state: string; status: 'playing' | 'done'; created_at: number; updated_at: number;
@@ -505,6 +509,14 @@ export class Repo {
   }
 
   /** Discord users linked to an account. */
+  /** Record a lotto draw (once per server and day). False if that day was already drawn. */
+  saveLottoDraw(d: LottoDrawRow): boolean {
+    return !!this.db.prepare(`INSERT OR IGNORE INTO lotto_draws (guild_id, day_key, pot, total_tickets, winner_puuid, winner_users, entries, at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(d.guild_id, d.day_key, d.pot, d.total_tickets, d.winner_puuid, d.winner_users, d.entries, d.at).changes;
+  }
+  lastLottoDraw(guildId: string) {
+    return this.db.prepare('SELECT * FROM lotto_draws WHERE guild_id = ? ORDER BY day_key DESC LIMIT 1').get(guildId) as LottoDrawRow | undefined;
+  }
   usersLinkedTo(puuid: string): string[] {
     return (this.db.prepare('SELECT discord_user_id AS id FROM links WHERE puuid = ?').all(puuid) as { id: string }[]).map((r) => r.id);
   }

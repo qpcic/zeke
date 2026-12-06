@@ -11,6 +11,7 @@ import { computeDigest, digestFor, playerStats, type Digest, type PlayerDigest }
 import { renderLeaderboard, type LeaderboardRow } from '../render/image/leaderboard.ts';
 import { renderRecap, type RecapGame, type RecapHeader } from '../render/image/recap.ts';
 import { renderBanPlan } from '../render/image/banplan.ts';
+import { renderLotto, type LottoEntryView } from '../render/image/lotto.ts';
 import { renderProfile, type ProfileData, type QueueCard } from '../render/image/profile.ts';
 import { absoluteLp, compareDivision, formatTierDiv, isApex, winsToNext, type Rank } from './rank.ts';
 import { discoverFivesQueue, scoutPlayers, scoutTeam } from './scout.ts';
@@ -22,7 +23,7 @@ import { renderChamp, type ChampCard, type ChampGame } from '../render/image/cha
 import { linkButtonRow, liveGameLinks, matchLinks, profileLinks } from '../render/statsLinks.ts';
 import type { CurrentGameInfo, MatchDto, ParticipantDto } from '../riot/types.ts';
 import { formatRank } from './rank.ts';
-import { personalSpan, personalTitle, personalWindow, previousDay, previousWeek, recapTitle, recapWindow, zonedParts, type DailyWindow, type Period } from './time.ts';
+import { personalSpan, personalTitle, personalWindow, previousDay, previousWeek, recapTitle, recapWindow, today, zonedParts, type DailyWindow, type Period } from './time.ts';
 import type { GameResult, LpAdjustment } from './events.ts';
 import { isFivesQueue, QUEUE_TYPE_BY_ID } from '../riot/types.ts';
 import { buildLeaderboardEmbed, buildPersonalRecapEmbed } from '../render/statsEmbeds.ts';
@@ -93,6 +94,8 @@ export function findChampion(input: string, sd: StaticData | null, seen: { id: n
 
 /** Daily recap goes out this long after local midnight (late games' LP settles first). */
 export const RECAP_DELAY_MS = 10 * 60_000;
+/** Daily lotto: every game in the recap is a ticket for its player and adds this much to the pot. */
+export const LOTTO_PER_GAME = 4444;
 
 /** Ranked queues the commands can be scoped to. Default everywhere: Solo/Duo. */
 export const SOLO = 420;
@@ -1872,6 +1875,9 @@ export class Service {
       try {
         await this.recapPoster(g.recap_channel_id!, await this.dailyRecap(g.guild_id, day));
         this.log(`recap: posted ${day.key} to guild ${g.guild_id}`);
+        // the day's lotto is drawn with its recap (same games, same day)
+        const lotto = await this.drawLotto(g.guild_id, day);
+        if (lotto) await this.recapPoster(g.recap_channel_id!, [lotto]);
         // The day that just ended is a Sunday: the weekly recap follows.
         if (zonedParts(day.to, g.timezone).weekday === 1) {
           const week = previousWeek(day.to, g.timezone);
@@ -1882,6 +1888,135 @@ export class Service {
         this.log(`recap: guild ${g.guild_id} failed: ${(e as Error).message}`);
       }
     }
+  }
+
+  // ---------------------------------------------------------------- daily lotto
+
+  /**
+   * Lotto tickets for a server over a period: the recap's "games played" (Solo/Duo, Flex and 5s,
+   * remakes left out), one ticket per game, with the Discord users each player is linked to.
+   */
+  async lottoEntries(guildId: string, period: Period): Promise<{ player: PlayerRow; tickets: number; users: string[] }[]> {
+    const queues = new Set(await this.recapQueues());
+    return this.repo.trackedInGuild(guildId)
+      .map((p) => ({
+        player: p,
+        tickets: this.repo.doneMatchesBetween(p.puuid, period.from, period.to).filter((m) => !m.remake && queues.has(m.queue_id)).length,
+        users: this.repo.usersLinkedTo(p.puuid),
+      }))
+      .filter((e) => e.tickets > 0)
+      .sort((a, b) => b.tickets - a.tickets || a.player.game_name.localeCompare(b.player.game_name));
+  }
+
+  /** Points carried over from days nobody linked could win. */
+  lottoRollover(guildId: string): number {
+    return Number(this.repo.getKv(`lotto_rollover:${guildId}`) ?? 0) || 0;
+  }
+
+  /** $lotto: today's tickets, the pot so far, everyone's chance and when it's drawn. */
+  async lottoReply(guildId: string): Promise<Reply> {
+    const g = this.guild(guildId);
+    const now = this.now();
+    const period = today(now, g.timezone);
+    const entries = await this.lottoEntries(guildId, period);
+    const games = entries.reduce((n, e) => n + e.tickets, 0);
+    const pot = games * LOTTO_PER_GAME + this.lottoRollover(guildId);
+    const drawAt = previousDay(now + 24 * 3_600_000, g.timezone).to + RECAP_DELAY_MS;
+    const mins = Math.max(0, Math.round((drawAt - now) / 60_000));
+    const last = this.repo.lastLottoDraw(guildId);
+    const fmt = (n: number) => n.toLocaleString('en-US');
+    const lastLine = last
+      ? last.winner_puuid
+        ? `Last draw (${last.day_key}): ${(JSON.parse(last.entries) as { puuid: string; name: string }[]).find((e) => e.puuid === last.winner_puuid)?.name ?? '?'} won ${fmt(last.pot)}`
+        : `Last draw (${last.day_key}): nobody linked to win it, ${fmt(last.pot)} rolled over`
+      : undefined;
+    const png = await renderLotto({
+      title: `Daily lotto · ${new Intl.DateTimeFormat('en-GB', { timeZone: g.timezone, weekday: 'short', day: 'numeric', month: 'short' }).format(now)}`,
+      pot,
+      subtitle: `${games} ticket${games === 1 ? '' : 's'} · ${fmt(LOTTO_PER_GAME)} per game · drawn in ${Math.floor(mins / 60)}h ${mins % 60}m`,
+      entries: entries.map((e): LottoEntryView => ({ name: e.player.game_name, tickets: e.tickets, linked: e.users.length > 0 })),
+      footer: lastLine,
+    }).catch((e) => {
+      this.log(`lotto: image failed: ${(e as Error).message}`);
+      return null;
+    });
+    const winnable = entries.filter((e) => e.users.length).reduce((n, e) => n + e.tickets, 0);
+    return {
+      embed: {
+        title: '🎟️ Daily lotto',
+        color: 0xf5c542,
+        description: [
+          `Every ranked game a tracked player finishes today is a ticket for them and adds **${fmt(LOTTO_PER_GAME)}** to the pot.`,
+          `Pot: **${fmt(pot)}** · ${games} ticket${games === 1 ? '' : 's'} · drawn <t:${Math.floor(drawAt / 1000)}:R> with the daily recap${g.recap_channel_id ? ` in <#${g.recap_channel_id}>` : ''}.`,
+          g.recap_channel_id ? '' : '⚠️ No recap channel is set, so there\'s no draw: pick one with `/recap`.',
+          games && !winnable ? 'Nobody with tickets has linked their Discord yet (`/link`): only linked players can win.' : '',
+          png ? '' : entries.map((e) => `${e.player.game_name}: ${e.tickets}${e.users.length ? '' : ' (not linked)'}`).join(' · '),
+        ].filter(Boolean).join('\n'),
+        ...(png ? { image: { url: 'attachment://lotto.png' } } : {}),
+        ...(lastLine ? { footer: { text: lastLine } } : {}),
+      },
+      files: png ? [{ name: 'lotto.png', data: png }] : [],
+    };
+  }
+
+  /**
+   * Draw a finished day's lotto (once): a weighted pick among the tickets of players with a
+   * linked Discord account; the pot is split between the users linked to the winner. Nobody
+   * linked: the pot rolls over to the next day. No games: no draw.
+   */
+  async drawLotto(guildId: string, day: Period): Promise<Reply | null> {
+    const entries = await this.lottoEntries(guildId, day);
+    const games = entries.reduce((n, e) => n + e.tickets, 0);
+    if (!games) return null;
+    const pot = games * LOTTO_PER_GAME + this.lottoRollover(guildId);
+    const eligible = entries.filter((e) => e.users.length);
+    const winnable = eligible.reduce((n, e) => n + e.tickets, 0);
+    let winner: (typeof entries)[number] | null = null;
+    if (winnable) {
+      let x = this.casinoRng() * winnable;
+      for (const e of eligible) {
+        x -= e.tickets;
+        if (x < 0) { winner = e; break; }
+      }
+      winner ??= eligible[eligible.length - 1]!;
+    }
+    const saved = this.repo.saveLottoDraw({
+      guild_id: guildId, day_key: day.key, pot, total_tickets: games, winner_puuid: winner?.player.puuid ?? null,
+      winner_users: JSON.stringify(winner?.users ?? []),
+      entries: JSON.stringify(entries.map((e) => ({ puuid: e.player.puuid, name: e.player.game_name, tickets: e.tickets, linked: e.users.length > 0 }))),
+      at: this.now(),
+    });
+    if (!saved) return null; // already drawn
+    const fmt = (n: number) => n.toLocaleString('en-US');
+    if (winner) {
+      const share = Math.floor(pot / winner.users.length);
+      for (const u of winner.users) this.repo.walletAdjust(u, share, START_POINTS);
+      this.repo.setKv(`lotto_rollover:${guildId}`, '0');
+    } else {
+      this.repo.setKv(`lotto_rollover:${guildId}`, String(pot));
+    }
+    const chance = winner ? winner.tickets / winnable : 0;
+    const png = await renderLotto({
+      title: `Daily lotto · ${day.label}`,
+      pot,
+      subtitle: `${games} ticket${games === 1 ? '' : 's'} from ${games} game${games === 1 ? '' : 's'} · ${fmt(LOTTO_PER_GAME)} per game`,
+      entries: entries.map((e): LottoEntryView => ({ name: e.player.game_name, tickets: e.tickets, linked: e.users.length > 0, winner: e === winner })),
+      banner: winner ? `WINNER: ${winner.player.game_name} · +${fmt(pot)}` : 'NOBODY LINKED · THE POT ROLLS OVER',
+    }).catch((e) => {
+      this.log(`lotto: image failed: ${(e as Error).message}`);
+      return null;
+    });
+    return {
+      embed: {
+        title: `🎟️ Daily lotto · ${day.label}`,
+        color: 0xf5c542,
+        description: winner
+          ? `${winner.users.map((u) => `<@${u}>`).join(' & ')} win${winner.users.length === 1 ? 's' : ''} **${fmt(pot)}** with **${winner.player.game_name}**: ${winner.tickets} of ${winnable} ticket${winnable === 1 ? '' : 's'} (${Math.round(chance * 100)}%)${winner.users.length > 1 ? `, split ${winner.users.length} ways` : ''}! 🎉`
+          : `Nobody with tickets has a linked Discord (\`/link\`), so the **${fmt(pot)}** rolls over to tomorrow.`,
+        ...(png ? { image: { url: 'attachment://lotto.png' } } : {}),
+      },
+      files: png ? [{ name: 'lotto.png', data: png }] : [],
+    };
   }
 
   /** Admin: leaderboard across every account the bot knows (all servers, links and lookups). */

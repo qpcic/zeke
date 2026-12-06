@@ -13,7 +13,7 @@ import type { LeagueEntryDto } from '../riot/types.ts';
  * Transport-agnostic command logic. Slash commands and $prefix messages both
  * parse into a CommandRequest and render the returned Reply.
  */
-export type CommandName = 'zeke' | 'ladder' | 'champ' | 'analyze' | 'peak' | 'duo' | 'rivals' | 'roles' | 'bets' | 'points' | 'pay' | 'casino' | 'coinflip' | 'bethistory' | 'betinfo' | 'mmr' | 'link' | 'unlink' | 'mode' | 'profile' | 'recent' | 'live' | 'recap' | 'log' | 'server' | 'graph' | 'daily' | 'weekly' | 'leaderboard' | 'track' | 'scout' | 'help';
+export type CommandName = 'zeke' | 'ladder' | 'champ' | 'analyze' | 'peak' | 'duo' | 'rivals' | 'roles' | 'bets' | 'points' | 'pay' | 'casino' | 'coinflip' | 'lotto' | 'bethistory' | 'betinfo' | 'mmr' | 'link' | 'unlink' | 'mode' | 'profile' | 'recent' | 'live' | 'recap' | 'log' | 'server' | 'graph' | 'daily' | 'weekly' | 'leaderboard' | 'track' | 'scout' | 'help';
 
 export interface CommandRequest {
   name: CommandName;
@@ -360,6 +360,8 @@ export async function runCommand(service: Service, req: CommandRequest): Promise
       if (casinoCh && req.inChannelId && req.inChannelId !== casinoCh) throw new UserError(`The casino is only open in <#${casinoCh}>.`);
       return service.casino.lobby(req.callerId, p, req.guildId);
     }
+    case 'lotto':
+      return service.lottoReply(needGuild());
     case 'coinflip': {
       // solo (no player), a duel (a player) or open to anyone
       const g = needGuild();

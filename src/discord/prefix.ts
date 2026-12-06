@@ -35,6 +35,7 @@ const ALIASES: Record<string, CommandName> = {
   bets: 'bets', betting: 'bets',
   bet: 'betinfo', betinfo: 'betinfo', bethelp: 'betinfo',
   points: 'points', pts: 'points', bal: 'points', balance: 'points', wallet: 'points',
+  lotto: 'lotto', lottery: 'lotto', lottos: 'lotto',
   coinflip: 'coinflip', cf: 'coinflip', flip: 'coinflip', coin: 'coinflip',
   casino: 'casino', gamble: 'casino', blackjack: 'casino', bj: 'casino', slots: 'casino', slot: 'casino',
   pay: 'pay', send: 'pay', tip: 'pay', transfer: 'pay',
