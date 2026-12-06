@@ -1,6 +1,7 @@
 import type { AssetSource } from '../assets/ddragon.ts';
 import type { CasinoRow, Repo } from '../db/repo.ts';
 import { renderBlackjack } from '../render/image/blackjack.ts';
+import { renderCoin } from '../render/image/coin.ts';
 import { renderSlots } from '../render/image/slots.ts';
 import { ANVIL_SPINS, BLADE_LOCK, BLADE_SPINS, FULMINATION_STRIKES, evaluate, REELS, ROWS, type Grid, FREE_MULT, FREE_SPINS, JACKPOT_EVERY, TWILIGHT_MULT, JACKPOT_SCATTERS, lineName, MIN_BET, play, POT_SEED, POT_SHARE, RECIPE_PAY, SYM, SYMBOLS } from './slots.ts';
 import { parseAmount, START_POINTS } from './bets.ts';
@@ -128,6 +129,11 @@ export class Casino {
         ...(record ? { image: { url: 'attachment://record.png' } } : {}),
         fields: [
           {
+            name: '🪙 Coinflip',
+            value: `Call **heads** or **tails** for **2×** with the 🪙 button. Duel someone: \`${prefix}coinflip @player 500\`, or let anyone take it: \`${prefix}coinflip open 500\` (winner takes both stakes).`,
+            inline: false,
+          },
+          {
             name: '🃏 Blackjack',
             value: `Beat the dealer without going over 21. **Hit**, **Stand**, **Double** (one more card, twice the bet) or **Split** a pair into two hands (once; split aces get one card each). Blackjack pays **3:2**, a win **2×**, a tie gets your bet back. The dealer stands on soft 17, and **your 21 beats the dealer's 21**.\n🩸 **Dark Seal**: every win is a stack, every loss takes ${SEAL_LOSS}. Each stack adds 10% to your winnings, up to ${SEAL_MAX} (×2). You have **${this.seal(userId)}**.`,
             inline: false,
@@ -163,6 +169,7 @@ export class Casino {
           { type: 2, style: 1, label: '🃏 Blackjack', custom_id: `${CASINO_PREFIX}bj` },
           { type: 2, style: 3, label: '🎰 Slots', custom_id: `${CASINO_PREFIX}sl` },
           { type: 2, style: 2, label: '💰 Balance', custom_id: `${CASINO_PREFIX}bal` },
+          { type: 2, style: 2, label: '🪙 Coinflip', custom_id: `${CASINO_PREFIX}cf` },
           { type: 2, style: 2, label: '📊 Stats', custom_id: `${CASINO_PREFIX}stats` },
         ],
       }],
@@ -178,6 +185,7 @@ export class Casino {
     const kind = (k: string) => (k === 'slots' ? '🎰' : '🃏');
     const slots = g.games.find((x) => x.kind === 'slots');
     const bj = g.games.find((x) => x.kind === 'blackjack');
+    const cf = g.games.find((x) => x.kind === 'coinflip');
     const all = g.games.reduce((a, x) => ({ games: a.games + x.games, wagered: a.wagered + x.wagered, paid: a.paid + x.paid }), { games: 0, wagered: 0, paid: 0 });
     const house = all.wagered - all.paid;
     const line = (x: { games: number; wagered: number; paid: number } | undefined, label: string, extra: string) =>
@@ -206,6 +214,7 @@ export class Casino {
               `The house is ${house >= 0 ? 'up' : 'down'} **${fmt(Math.abs(house))}** (${all.wagered ? Math.round((all.paid / all.wagered) * 100) : 0}% paid back)`,
               line(slots, '🎰 Slots', g.freeSpins ? ` · ${fmt(g.freeSpins)} free spin rounds` : ''),
               line(bj, '🃏 Blackjack', g.blackjacks ? ` · ${fmt(g.blackjacks)} blackjacks` : ''),
+              ...(cf ? [line(cf, '🪙 Coinflip', '')] : []),
             ].join('\n')
           : `Nobody has played yet. Open the casino with \`${prefix}casino\`.`,
         fields: [
@@ -638,6 +647,177 @@ export class Casino {
     };
   }
 
+  // ---------------------------------------------------------------- coinflip
+
+  private flip(): 'heads' | 'tails' {
+    return this.rng() < 0.5 ? 'heads' : 'tails';
+  }
+
+  private async coinPicture(face: 'heads' | 'tails', mood: 'win' | 'lose' | 'neutral', caption: string) {
+    return renderCoin(face, mood, caption).catch((e) => {
+      this.log(`casino: coin image failed: ${(e as Error).message}`);
+      return null;
+    });
+  }
+
+  /** Solo coinflip against the house: call it right and get 2×. */
+  async coinflipSolo(guildId: string | null, channelId: string | null, userId: string, amountInput: string, call: 'heads' | 'tails' = 'heads'): Promise<Reply> {
+    this.checkChannel(guildId, channelId);
+    const bet = this.stake(userId, amountInput);
+    const face = this.flip();
+    const won = face === call;
+    const id = this.repo.casinoStart({
+      kind: 'coinflip', guild_id: guildId, channel_id: channelId, user_id: userId, bet, payout: won ? bet * 2 : 0,
+      state: JSON.stringify({ mode: 'solo', call, face }),
+    }, START_POINTS, this.now());
+    if (id === null) throw new CasinoError("You don't have that many points.");
+    const fmt = (n: number) => n.toLocaleString('en-US');
+    const png = await this.coinPicture(face, won ? 'win' : 'lose', `You called ${call}`);
+    return {
+      embed: {
+        title: '🪙 Coinflip',
+        color: won ? 0x3fb950 : 0xf85149,
+        description: [
+          `<@${userId}> called **${call}** for **${fmt(bet)}**: it's **${face}**!`,
+          won ? `✅ Won **${fmt(bet * 2)}**` : `❌ Lost −${fmt(bet)}`,
+          `-# ${fmt(this.balance(userId))} points left`,
+        ].join('\n'),
+        ...(png ? { image: { url: 'attachment://coin.png' } } : {}),
+      },
+      files: png ? [{ name: 'coin.png', data: png }] : [],
+      clearAttachments: true,
+      components: [{
+        type: 1,
+        components: [
+          { type: 2, style: 3, label: `🪙 Heads · ${fmt(bet)}`, custom_id: `${CASINO_PREFIX}cfh:${userId}:${bet}`, disabled: this.balance(userId) < bet },
+          { type: 2, style: 1, label: `🪙 Tails · ${fmt(bet)}`, custom_id: `${CASINO_PREFIX}cft:${userId}:${bet}`, disabled: this.balance(userId) < bet },
+        ],
+      }],
+    };
+  }
+
+  /**
+   * A coinflip challenge: the stake is taken now; `target` (a player) or anyone (open) can accept
+   * with the same stake, and the winner takes both. Unanswered after BJ_IDLE_MS it's refunded.
+   */
+  coinflipChallenge(guildId: string | null, channelId: string | null, userId: string, amountInput: string, target: string | null, targetIsBot = false): Reply {
+    this.checkChannel(guildId, channelId);
+    if (target === userId) throw new CasinoError("You can't flip against yourself. Leave the player out for a solo flip.");
+    if (targetIsBot) throw new CasinoError('Bots don\'t flip coins.');
+    const bet = this.stake(userId, amountInput);
+    const id = this.repo.casinoStart({
+      kind: 'coinflip', guild_id: guildId, channel_id: channelId, user_id: userId, bet,
+      state: JSON.stringify({ mode: 'versus', target }),
+    }, START_POINTS, this.now());
+    if (id === null) throw new CasinoError("You don't have that many points.");
+    return this.challengeReply(this.repo.casinoGet(id)!);
+  }
+
+  private challengeReply(g: CasinoRow, note = ''): Reply {
+    const st = JSON.parse(g.state) as { target: string | null };
+    const fmt = (n: number) => n.toLocaleString('en-US');
+    const expires = Math.floor((g.created_at + BJ_IDLE_MS) / 1000);
+    return {
+      // a duel pings the player it's for (the embed's mention alone doesn't)
+      ...(st.target ? { content: `<@${st.target}>` } : {}),
+      embed: {
+        title: st.target ? '⚔️ Coinflip duel' : '🎯 Open coinflip',
+        color: 0xf5c542,
+        description: [
+          st.target
+            ? `<@${g.user_id}> challenges <@${st.target}> to a coinflip for **${fmt(g.bet)}**!`
+            : `<@${g.user_id}> flips a coin for **${fmt(g.bet)}**: anyone can take it!`,
+          `Accept to put in **${fmt(g.bet)}** too. The winner takes **${fmt(g.bet * 2)}**. <@${g.user_id}> is heads.`,
+          `-# Expires <t:${expires}:R> (the stake goes back)`,
+          note,
+        ].filter(Boolean).join('\n'),
+      },
+      files: [],
+      clearAttachments: true,
+      components: [{
+        type: 1,
+        components: [
+          { type: 2, style: 3, label: `Accept · ${fmt(g.bet)}`, custom_id: `${CASINO_PREFIX}cfa:${g.id}` },
+          { type: 2, style: 4, label: st.target ? 'Decline' : 'Cancel', custom_id: `${CASINO_PREFIX}cfx:${g.id}` },
+        ],
+      }],
+    };
+  }
+
+  /** Accept a coinflip challenge: the stake is taken, the coin flipped, the winner paid. */
+  async coinflipAccept(id: number, userId: string): Promise<Reply> {
+    const g = this.repo.casinoGet(id);
+    if (!g || g.kind !== 'coinflip') throw new CasinoError('That coinflip is gone.');
+    const st = JSON.parse(g.state) as { mode: string; target: string | null };
+    if (g.status !== 'playing') return this.coinflipDoneReply(g);
+    if (this.now() - g.created_at > BJ_IDLE_MS) {
+      this.expireCoinflip(g);
+      return this.coinflipDoneReply(this.repo.casinoGet(id)!);
+    }
+    if (userId === g.user_id) throw new CasinoError("You can't accept your own coinflip. Cancel it if you changed your mind.");
+    if (st.target && st.target !== userId) throw new CasinoError('This duel is for someone else. Start your own with `$coinflip`.');
+    const face = this.flip();
+    const challengerWins = face === 'heads';
+    // the opponent's stake goes in (and is paid out) as its own game, the challenger's is settled
+    const theirs = this.repo.casinoStart({
+      kind: 'coinflip', guild_id: g.guild_id, channel_id: g.channel_id, user_id: userId, bet: g.bet, payout: challengerWins ? 0 : g.bet * 2,
+      state: JSON.stringify({ mode: 'versus', vs: g.id, face }),
+    }, START_POINTS, this.now());
+    if (theirs === null) throw new CasinoError(`Accepting needs ${g.bet.toLocaleString('en-US')} points.`);
+    this.repo.casinoSettle(id, JSON.stringify({ ...st, opponent: userId, face }), challengerWins ? g.bet * 2 : 0, this.now());
+    return this.coinflipDoneReply(this.repo.casinoGet(id)!);
+  }
+
+  /** Decline (the target) or cancel (the challenger): the stake goes back. */
+  async coinflipCancel(id: number, userId: string): Promise<Reply> {
+    const g = this.repo.casinoGet(id);
+    if (!g || g.kind !== 'coinflip') throw new CasinoError('That coinflip is gone.');
+    const st = JSON.parse(g.state) as { target: string | null };
+    if (g.status !== 'playing') return this.coinflipDoneReply(g);
+    if (userId !== g.user_id && userId !== st.target) throw new CasinoError('Only the two players can cancel this.');
+    this.repo.casinoSettle(id, JSON.stringify({ ...st, cancelled: userId }), g.bet, this.now());
+    return this.coinflipDoneReply(this.repo.casinoGet(id)!);
+  }
+
+  private expireCoinflip(g: CasinoRow) {
+    const st = JSON.parse(g.state) as Record<string, unknown>;
+    this.repo.casinoSettle(g.id, JSON.stringify({ ...st, expired: true }), g.bet, this.now());
+  }
+
+  /** A finished challenge: the result, or that it was cancelled / declined / expired. */
+  private async coinflipDoneReply(g: CasinoRow): Promise<Reply> {
+    const st = JSON.parse(g.state) as { target: string | null; opponent?: string; face?: 'heads' | 'tails'; cancelled?: string; expired?: boolean };
+    const fmt = (n: number) => n.toLocaleString('en-US');
+    if (!st.face) {
+      const why = st.expired ? 'Nobody took it in time' : st.cancelled === g.user_id ? `<@${g.user_id}> cancelled it` : `<@${st.cancelled}> declined`;
+      return {
+        content: '',
+        embed: { title: '🪙 Coinflip called off', color: 0x8b949e, description: `${why}: <@${g.user_id}> gets the **${fmt(g.bet)}** back.` },
+        files: [],
+        clearAttachments: true,
+        components: [],
+      };
+    }
+    const winner = st.face === 'heads' ? g.user_id : st.opponent!;
+    const loser = winner === g.user_id ? st.opponent! : g.user_id;
+    const png = await this.coinPicture(st.face, 'win', `${st.face === 'heads' ? 'Heads' : 'Tails'} wins`);
+    return {
+      content: '',
+      embed: {
+        title: '🪙 Coinflip duel',
+        color: 0xf5c542,
+        description: [
+          `<@${g.user_id}> (heads) vs <@${st.opponent}> (tails) for **${fmt(g.bet)}** each: it's **${st.face}**!`,
+          `🏆 <@${winner}> wins **${fmt(g.bet * 2)}** · <@${loser}> −${fmt(g.bet)}`,
+        ].join('\n'),
+        ...(png ? { image: { url: 'attachment://coin.png' } } : {}),
+      },
+      files: png ? [{ name: 'coin.png', data: png }] : [],
+      clearAttachments: true,
+      components: [],
+    };
+  }
+
   setMessage(id: number, channelId: string | null, messageId: string) {
     this.repo.casinoSetMessage(id, channelId, messageId);
   }
@@ -645,6 +825,11 @@ export class Casino {
   /** Hands left alone for BJ_IDLE_MS stand on their own (so the stake isn't stuck), and the post is updated. */
   async sweep(): Promise<void> {
     for (const g of this.repo.casinoStale(this.now() - BJ_IDLE_MS)) {
+      if (g.kind === 'coinflip') {
+        // nobody took the challenge: the stake goes back (the post updates when someone clicks it)
+        this.expireCoinflip(g);
+        continue;
+      }
       if (g.kind !== 'blackjack') continue;
       const s = JSON.parse(g.state) as BjState;
       s.auto = true;

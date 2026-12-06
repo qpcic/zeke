@@ -21,6 +21,29 @@ export function casinoModal(game: 'bj' | 'sl', balance: number, opts: { customId
   };
 }
 
+/** The coinflip bet box: amount and heads or tails. */
+export function coinflipModal(balance: number) {
+  return {
+    title: '🪙 Coinflip',
+    custom_id: `${CASINO_PREFIX}mcf`,
+    components: [
+      {
+        type: 1,
+        components: [{
+          type: 4, custom_id: 'amount', style: 1, required: true, max_length: 12,
+          label: `Bet (you have ${balance.toLocaleString('en-US')})`.slice(0, 45),
+          placeholder: '100, 1k, half or all',
+          value: String(Math.min(100, Math.max(1, balance))),
+        }],
+      },
+      {
+        type: 1,
+        components: [{ type: 4, custom_id: 'side', style: 1, required: false, max_length: 5, label: 'Heads or tails?', placeholder: 'heads', value: 'heads' }],
+      },
+    ],
+  };
+}
+
 export async function onCasinoComponent(service: Service, i: ButtonInteraction | ModalSubmitInteraction, log: (m: string) => void, cmdLog?: CommandLogger) {
   const parts = i.customId.slice(CASINO_PREFIX.length).split(':');
   const casino = service.casino;
@@ -40,6 +63,12 @@ export async function onCasinoComponent(service: Service, i: ButtonInteraction |
         const m = await i.editReply({ ...payload(reply), allowedMentions: { parse: [] } });
         casino.setMessage(id, i.channelId, m.id);
         audit(`blackjack ${amount}`);
+      } else if (kind === 'mcf') {
+        const side = /^t/i.test(i.fields.getTextInputValue('side') ?? '') ? 'tails' : 'heads';
+        await i.deferReply();
+        const r = await casino.coinflipSolo(i.guildId, i.channelId, i.user.id, amount, side);
+        await i.editReply({ ...payload(r), allowedMentions: { parse: [] } });
+        audit(`coinflip ${amount} ${side}`);
       } else if (kind === 'msu' && i.isFromMessage()) {
         // "Change bet" on a slots result: spin at the new amount on the same message
         await i.deferUpdate();
@@ -56,6 +85,26 @@ export async function onCasinoComponent(service: Service, i: ButtonInteraction |
     // buttons
     if (kind === 'bj' || kind === 'sl') {
       await i.showModal(casinoModal(kind, casino.balance(i.user.id)));
+      return;
+    }
+    if (kind === 'cf') {
+      await i.showModal(coinflipModal(casino.balance(i.user.id)));
+      return;
+    }
+    if (kind === 'cfh' || kind === 'cft') {
+      // flip again (heads / tails) at the same bet, on the same message; only that player
+      if (a !== i.user.id) throw new CasinoError('Flip your own with `$coinflip` or the casino panel.');
+      await i.deferUpdate();
+      await i.editReply(editPayload(await casino.coinflipSolo(i.guildId, i.channelId, i.user.id, b!, kind === 'cfh' ? 'heads' : 'tails')));
+      audit(`coinflip again ${b}`);
+      return;
+    }
+    if (kind === 'cfa' || kind === 'cfx') {
+      // accept, or decline / cancel, a coinflip duel
+      await i.deferUpdate();
+      const r = kind === 'cfa' ? await casino.coinflipAccept(Number(a), i.user.id) : await casino.coinflipCancel(Number(a), i.user.id);
+      await i.editReply({ ...editPayload(r), allowedMentions: { parse: [] } });
+      audit(`coinflip ${kind === 'cfa' ? 'accept' : 'cancel'} ${a}`);
       return;
     }
     if (kind === 'chg') {
@@ -99,7 +148,7 @@ export async function onCasinoComponent(service: Service, i: ButtonInteraction |
     audit(i.customId, false, (e as Error).message);
     const r = { content: msg, flags: MessageFlags.Ephemeral } as const;
     // a new game (bet box) answered with "thinking…" first: take that placeholder down again
-    if (i.isModalSubmit() && i.deferred && (parts[0] === 'mbj' || parts[0] === 'msl')) await i.deleteReply().catch(() => {});
+    if (i.isModalSubmit() && i.deferred && (parts[0] === 'mbj' || parts[0] === 'msl' || parts[0] === 'mcf')) await i.deleteReply().catch(() => {});
     if (i.replied || i.deferred) await i.followUp(r).catch(() => {});
     else await i.reply(r).catch(() => {});
   }

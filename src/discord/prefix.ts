@@ -35,6 +35,7 @@ const ALIASES: Record<string, CommandName> = {
   bets: 'bets', betting: 'bets',
   bet: 'betinfo', betinfo: 'betinfo', bethelp: 'betinfo',
   points: 'points', pts: 'points', bal: 'points', balance: 'points', wallet: 'points',
+  coinflip: 'coinflip', cf: 'coinflip', flip: 'coinflip', coin: 'coinflip',
   casino: 'casino', gamble: 'casino', blackjack: 'casino', bj: 'casino', slots: 'casino', slot: 'casino',
   pay: 'pay', send: 'pay', tip: 'pay', transfer: 'pay',
   bethistory: 'bethistory', bh: 'bethistory', mybets: 'bethistory', betlog: 'bethistory',
@@ -127,6 +128,18 @@ export function parsePrefix(
 
   // "$casino stats" (also "$casino jackpot", "$casino top")
   // "$casino #channel" locks it to a channel, "$casino anywhere" undoes that (Manage Server)
+  // "$coinflip 500 tails", "$coinflip @player 500", "$coinflip open 500"
+  if (name === 'coinflip') {
+    req.targetUserId = /<@!?(\d+)>/.exec(content)?.[1];
+    for (const w of words) {
+      if (/^(heads?|h)$/i.test(w)) req.coinSide = 'heads';
+      else if (/^(tails?|t)$/i.test(w)) req.coinSide = 'tails';
+      else if (/^(open|anyone|all)$/i.test(w)) req.coinOpen = true;
+      else if (!req.amount) req.amount = w;
+    }
+    return req;
+  }
+
   if (name === 'casino') {
     if (/^(stats?|jackpots?|jp|top|leaderboard|lb)$/i.test(words[0] ?? '')) req.casinoView = 'stats';
     const ch = ctx.mentionedChannelId ?? /^<#(\d+)>$/.exec(words[0] ?? '')?.[1];
@@ -604,7 +617,7 @@ export function createPrefixHandler(
       mentionedChannelId: msg.mentions.channels.first()?.id,
     });
     if (!req) return;
-    if (req.name === 'pay' && req.targetUserId) req.targetIsBot = msg.mentions.users.get(req.targetUserId)?.bot ?? false;
+    if ((req.name === 'pay' || req.name === 'coinflip') && req.targetUserId) req.targetIsBot = msg.mentions.users.get(req.targetUserId)?.bot ?? false;
     req.guildName = msg.guild?.name;
     req.inChannelId = msg.channelId;
     req.serverCount = msg.client.guilds.cache.size;
