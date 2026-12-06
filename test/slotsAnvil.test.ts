@@ -68,10 +68,10 @@ test('$casino slots: a locked Stat Anvil shows on your next spins and counts dow
   service.casinoRng = mulberry32(42);
   service['repo'].setKv('anvil:u1', JSON.stringify([{ cell: [2, 1], left: ANVIL_SPINS }]));
   const r = await casino.spin('g1', 'c1', 'u1', '100');
-  assert.match(r.embed.description!, /Stat Anvil wild: reel 3 middle \(9 left\)/);
+  assert.match(r.embed.description!, new RegExp(`Stat Anvil wild: reel 3 middle \\(${ANVIL_SPINS - 1} left\\)`));
   assert.equal(casino.anvils('u1').find((a) => a.cell[0] === 2 && a.cell[1] === 1)!.left, ANVIL_SPINS - 1);
   for (let i = 0; i < ANVIL_SPINS - 1; i++) await casino.spin('g1', 'c1', 'u1', '10');
-  assert.equal(casino.anvils('u1').some((a) => a.cell[0] === 2 && a.cell[1] === 1), false, 'gone after 10 spins');
+  assert.equal(casino.anvils('u1').some((a) => a.cell[0] === 2 && a.cell[1] === 1), false, 'gone after ANVIL_SPINS spins');
 });
 
 test('$casino slots: Stat Anvils lock the bet they landed on', async () => {
