@@ -13,7 +13,7 @@ import { renderRecap, type RecapGame, type RecapHeader } from '../render/image/r
 import { renderBanPlan } from '../render/image/banplan.ts';
 import { renderLotto, type LottoEntryView } from '../render/image/lotto.ts';
 import { renderProfile, type ProfileData, type QueueCard } from '../render/image/profile.ts';
-import { absoluteLp, compareDivision, formatTierDiv, isApex, winsToNext, type Rank } from './rank.ts';
+import { absoluteLp, apexCutoff, compareDivision, formatTierDiv, isApex, winsToApex, winsToNext, type Rank } from './rank.ts';
 import { discoverFivesQueue, scoutPlayers, scoutTeam } from './scout.ts';
 import { saveFivesQueue } from './queues.ts';
 import { renderLive, type LivePlayer } from '../render/image/live.ts';
@@ -1133,7 +1133,7 @@ export class Service {
     };
   }
 
-  private apexCache = new Map<string, { at: number; ranking: Map<string, number>; total: number }>();
+  private apexCache = new Map<string, { at: number; ranking: Map<string, number>; total: number; cutoffs: { GRANDMASTER: number | null; CHALLENGER: number | null } }>();
 
   /** Position on the Master+ ladder (all apex players sorted by LP), cached 30 min per platform+queue. */
   private async apexPosition(platform: Platform, queue: string, puuid: string): Promise<{ pos: number; total: number } | null> {
@@ -1142,11 +1142,23 @@ export class Service {
     if (!c || this.now() - c.at > 30 * 60_000) {
       const lists = await Promise.all((['challenger', 'grandmaster', 'master'] as const).map((t) => this.riot.getApexLeague(platform, t, queue).catch(() => null)));
       const all = lists.flatMap((l) => l?.entries ?? []).sort((a, b) => b.leaguePoints - a.leaguePoints);
-      c = { at: this.now(), ranking: new Map(all.map((e, i) => [e.puuid, i + 1])), total: all.length };
+      // tier cutoffs: the lowest LP in Challenger / Grandmaster (null if that list didn't load)
+      const [chall, gm] = lists;
+      const cutoffs = {
+        CHALLENGER: chall ? apexCutoff('CHALLENGER', chall.entries.map((e) => e.leaguePoints)) : null,
+        GRANDMASTER: gm ? apexCutoff('GRANDMASTER', gm.entries.map((e) => e.leaguePoints)) : null,
+      };
+      c = { at: this.now(), ranking: new Map(all.map((e, i) => [e.puuid, i + 1])), total: all.length, cutoffs };
       this.apexCache.set(key, c);
     }
     const pos = c.ranking.get(puuid);
     return pos ? { pos, total: c.total } : null;
+  }
+
+  /** Grandmaster / Challenger cutoffs for a platform + queue (same cache as apexPosition). */
+  private async apexCutoffs(platform: Platform, queue: string): Promise<{ GRANDMASTER: number | null; CHALLENGER: number | null }> {
+    await this.apexPosition(platform, queue, '');
+    return this.apexCache.get(`${platform}:${queue}`)?.cutoffs ?? { GRANDMASTER: null, CHALLENGER: null };
   }
 
   /** Profile card: identity, Solo/Flex rank with W/L and ladder position, top mastery champions. */
@@ -1164,16 +1176,26 @@ export class Service {
       const e = entries.find((x) => x.queueType === queueType);
       if (!e) return { label, rank: null, wins: 0, losses: 0, ladderPos: null, hotStreak: false };
       const rank = { tier: e.tier, division: e.rank, lp: e.leaguePoints };
-      let ladderPos: string | null = null;
-      if (isApex(e.tier)) {
-        const ap = await this.apexPosition(player.platform, queueType, player.puuid).catch(() => null);
-        if (ap) ladderPos = `#${ap.pos.toLocaleString('en-US')} on ${PLATFORM_LABEL[player.platform]}`;
-      }
       // "~3 wins to Diamond IV": average LP per win over the last recorded wins in this queue
       const qid = queueType === 'RANKED_FLEX_SR' ? FLEX : queueType === 'RANKED_SOLO_5x5' ? SOLO : await this.resolveQueue(FIVES);
       const gains = this.repo.lpHistory(player.puuid, qid, 30)
         .filter((r) => r.win && !r.remake && typeof r.lp_delta === 'number' && r.lp_delta > 0 && (r.note === null || r.note === 'exact'))
         .slice(-15).map((r) => r.lp_delta!);
+      let ladderPos: string | null = null;
+      if (isApex(e.tier)) {
+        const ap = await this.apexPosition(player.platform, queueType, player.puuid).catch(() => null);
+        if (ap) ladderPos = `#${ap.pos.toLocaleString('en-US')} on ${PLATFORM_LABEL[player.platform]}`;
+        // Master: "~8 wins to Grandmaster (612 LP)"; Grandmaster: "~5 wins to Challenger (1,034 LP)"
+        const cut = await this.apexCutoffs(player.platform, queueType).catch(() => null);
+        const ta = cut ? winsToApex(rank, cut, gains) : null;
+        if (ta) {
+          const next = ta.next === 'GRANDMASTER' ? 'GM' : 'Challenger';
+          const text = ta.wins === 0
+            ? `past the ${next} cutoff (${ta.cutoff.toLocaleString('en-US')} LP)`
+            : `~${ta.wins} win${ta.wins === 1 ? '' : 's'} to ${next} (${ta.cutoff.toLocaleString('en-US')} LP)`;
+          ladderPos = ladderPos ? `${ladderPos} · ${text}` : text;
+        }
+      }
       const tn = winsToNext(rank, gains);
       const toNext = tn ? `~${tn.wins} win${tn.wins === 1 ? "" : "s"} to ${formatTierDiv({ ...tn.next, lp: 0 })}` : null;
       return { label, rank, wins: e.wins, losses: e.losses, ladderPos, hotStreak: e.hotStreak, toNext };

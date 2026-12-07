@@ -55,6 +55,30 @@ export function nextDivision(r: { tier: string; division: string }): { tier: str
   return t ? { tier: t, division: isApex(t) ? 'I' : 'IV' } : null;
 }
 
+/**
+ * Lowest LP that still makes Grandmaster / Challenger: the LP of the last player in that tier, but
+ * never below Riot's floors (200 / 500). Riot moves players at the daily ladder update, so this is
+ * where you'd have to be at the next update.
+ */
+export const APEX_FLOOR = { GRANDMASTER: 200, CHALLENGER: 500 } as const;
+export function apexCutoff(tier: 'GRANDMASTER' | 'CHALLENGER', lps: number[]): number {
+  return Math.max(APEX_FLOOR[tier], lps.length ? Math.min(...lps) : 0);
+}
+
+/**
+ * Master → Grandmaster, Grandmaster → Challenger: wins to pass the next tier's cutoff (one LP
+ * above it), from average LP per win. `wins: 0` = already past it (moves up at the next update).
+ */
+export function winsToApex(r: { tier: string; lp: number }, cutoffs: { GRANDMASTER: number | null; CHALLENGER: number | null }, lpPerWin: number[]): { wins: number; next: 'GRANDMASTER' | 'CHALLENGER'; cutoff: number } | null {
+  const next = r.tier === 'MASTER' ? 'GRANDMASTER' : r.tier === 'GRANDMASTER' ? 'CHALLENGER' : null;
+  const cutoff = next ? cutoffs[next] : null;
+  if (!next || cutoff === null || lpPerWin.length < 2) return null;
+  const avg = lpPerWin.reduce((a, b) => a + b, 0) / lpPerWin.length;
+  if (avg <= 0) return null;
+  const need = cutoff + 1 - r.lp;
+  return { wins: need <= 0 ? 0 : Math.ceil(need / avg), next, cutoff };
+}
+
 /** "~3 wins to Diamond IV" from average LP per win; null without enough recorded wins. */
 export function winsToNext(r: { tier: string; division: string; lp: number }, lpPerWin: number[]): { wins: number; next: { tier: string; division: string } } | null {
   const next = nextDivision(r);
