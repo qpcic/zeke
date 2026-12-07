@@ -49,7 +49,7 @@ export function betModal(side: 'w' | 'l', roundId: number, balance: number) {
       components: [{
         type: 4, custom_id: 'amount', style: 1, required: true, max_length: 12,
         label: `Points (you have ${balance.toLocaleString('en-US')})`,
-        placeholder: '100, 1k, half or all',
+        placeholder: '100, 50k, 2.5m, half or all',
         value: String(Math.min(100, Math.max(1, balance))),
       }],
     }],

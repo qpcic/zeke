@@ -136,7 +136,7 @@ export class Casino {
     const points = this.balance(userId);
     if (points < 1) throw new CasinoError("You're out of points. Bet on a live game when you're broke and you get a 100 point bailout.");
     const amount = parseAmount(input, points);
-    if (amount === null) throw new CasinoError(`Bet a whole number from 1 to ${points.toLocaleString('en-US')} (or "half" / "all").`);
+    if (amount === null) throw new CasinoError(`Bet a whole number from 1 to ${points.toLocaleString('en-US')} (or 50k, 2.5m, "half", "all").`);
     return amount;
   }
 
