@@ -1,3 +1,4 @@
+import { luckFor } from '../core/casino.ts';
 import { cleanRiotText } from '../riot/riotId.ts';
 import { AttachmentBuilder, PermissionFlagsBits, type Message } from 'discord.js';
 import { UserError, type Reply, type Service } from '../core/service.ts';
@@ -366,6 +367,41 @@ export function createPrefixHandler(
           }
           return;
         }
+        case 'luck': {
+          // $admin luck · $admin luck @user <multiplier> (1 = normal, clears it)
+          const casino = service.casino;
+          const target = /^<@!?(\d+)>$|^(\d{15,21})$/.exec(rest[0] ?? '');
+          const id = target?.[1] ?? target?.[2];
+          const pct = (v: number) => `${Math.round(v * 100)}%`;
+          const effect = (m: number) => {
+            const bj = luckFor('bj', m), sl = luckFor('slots', m);
+            return `blackjack ~${pct(bj.ret)}${bj.clamped ? ' (max)' : ''} · slots ~${pct(sl.ret)}${sl.clamped ? ' (max)' : ''}`;
+          };
+          const usage = `\`${prefix}admin luck @user <multiplier>\`: 1 = normal, 1.2 = ~20% more back, 0.8 = ~20% less. \`1\` or \`off\` resets.`;
+          if (!id) {
+            const list = Object.entries(casino.luckList());
+            await send({
+              title: '🍀 Casino luck',
+              description: (list.length ? list.map(([u, m]) => `<@${u}> · **×${m}** · ${effect(m)}`).join('\n') : 'Nobody has luck set (everyone ×1).') + `\n\n${usage}`,
+              color: COLORS.info,
+              footer: { text: `Normal: ${effect(1)}. Blackjack can do ×0.88–×1.31, slots ×0.16–×2.18.` },
+            });
+            return;
+          }
+          const word = (rest[1] ?? '').toLowerCase().replace(/^x|x$/, '').replace(',', '.');
+          const m = /^(off|reset|none|clear|normal)$/.test(word) ? 1 : /^\d+(\.\d+)?$/.test(word) ? Number(word) : NaN;
+          if (!(m > 0 && m <= 10)) {
+            await send({ title: 'Luck', description: usage, color: COLORS.loss });
+            return;
+          }
+          casino.setLuck(id, m);
+          await send({
+            title: '🍀 Casino luck',
+            description: m === 1 ? `<@${id}> is back to normal luck (×1).` : `<@${id}> now has **×${m}** luck: ${effect(m)} back (normal is ~90%).`,
+            color: COLORS.win,
+          });
+          return;
+        }
         case 'points':
         case 'pts':
         case 'wallet':
@@ -573,6 +609,7 @@ export function createPrefixHandler(
               `\`${prefix}admin stats [24h|7d|30d|all]\` command usage, top servers / users, growth`,
               `\`${prefix}admin globalladder [solo|flex|5s] [page]\` every known account by current rank`,
               `\`${prefix}admin list [page]\` all known accounts`,
+              `\`${prefix}admin luck [@user <multiplier>]\` casino luck for chosen players (1 = normal)`,
               `\`${prefix}admin links [page]\` Discord → Riot links (10 per page)`,
               `\`${prefix}admin globallb [daily|weekly] [solo|flex|5s]\` leaderboard of every account`,
               `\`${prefix}admin remove <Name#TAG> [confirm]\` delete an account's games and links`,

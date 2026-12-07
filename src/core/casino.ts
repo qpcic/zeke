@@ -70,6 +70,36 @@ export const SEAL_LOSS = SEAL_MAX;
  * infinite deck, best play per stack count; 0 luck = ~103.7%, 0.5 = ~95.7%, 1 = ~89.0%).
  */
 export const DEALER_LUCK = 0.91;
+
+/**
+ * Admin luck ($admin luck @user 1.2): a per-user multiplier on what the casino pays back over
+ * time. 1 = normal (unset), 1.2 = ~20% more back, 0.8 = ~20% less. It's turned into hidden luck
+ * (−1…1) per game from the calibration tables below, clamped to what each game can do:
+ * - Blackjack: luck > 0 lowers the dealer's luck to DEALER_LUCK × (1 − luck) and redraws the
+ *   player's busting hit/double cards with chance `luck`; luck < 0 raises the dealer's luck towards
+ *   1 and redraws the player's safe cards with chance |luck|.
+ * - Slots: with chance |luck| the spin is played twice; luck > 0 keeps the better, < 0 the worse.
+ * Stored in kv `casino_luck` as { userId: multiplier }.
+ */
+/** [luck, return] — blackjack exact (best play, lose-all Dark Seal), slots simulated (1M spins each). */
+export const LUCK_TABLE: Record<'bj' | 'slots', [number, number][]> = {
+  bj: [[-1, 0.7914], [-0.75, 0.809], [-0.5, 0.8334], [-0.25, 0.8639], [0, 0.9003], [0.25, 0.9682], [0.5, 1.0397], [0.75, 1.1131], [1, 1.1813]],
+  slots: [[-1, 0.142], [-0.5, 0.488], [-0.25, 0.706], [0, 0.9], [0.1, 0.98], [0.25, 1.148], [0.5, 1.378], [0.85, 1.794], [1, 1.964]],
+};
+/** Hidden luck (−1…1) for a multiplier, and the return it really gives (clamped to the table). */
+export function luckFor(game: 'bj' | 'slots', mult: number): { luck: number; ret: number; clamped: boolean } {
+  const t = LUCK_TABLE[game];
+  const base = t.find(([l]) => l === 0)![1];
+  const want = base * mult;
+  if (want <= t[0]![1]) return { luck: t[0]![0], ret: t[0]![1], clamped: want < t[0]![1] };
+  const last = t[t.length - 1]!;
+  if (want >= last[1]) return { luck: last[0], ret: last[1], clamped: want > last[1] };
+  for (let i = 1; i < t.length; i++) {
+    const [l0, r0] = t[i - 1]!, [l1, r1] = t[i]!;
+    if (want <= r1) return { luck: l0 + ((want - r0) / (r1 - r0)) * (l1 - l0), ret: want, clamped: false };
+  }
+  return { luck: 0, ret: base, clamped: false };
+}
 /** How a hand that didn't bust ends against the dealer's final total. */
 export function bjResult(me: number, dealer: number): BjResult {
   if (dealer > 21) return 'dealer_bust';
@@ -304,7 +334,15 @@ export class Casino {
     const anvilBet = locks.find((a) => a.bet && a.bet > 0)?.bet;
     const bet = boost ? boost.bet : anvilBet ?? this.stake(userId, amountInput);
     if (!boost && bet < MIN_BET) throw new CasinoError(`Slots need at least ${MIN_BET} points (the bet is split over 10 lines).`);
-    const r = play(this.rng, { boosted: !!boost, anvils: locks.map((a) => a.cell) });
+    let r = play(this.rng, { boosted: !!boost, anvils: locks.map((a) => a.cell) });
+    // admin luck: sometimes the spin is played twice; the better (lucky) or worse (unlucky) one is kept
+    // (a Gambler's Blade counts as ~19× the bet)
+    const luck = this.luckOf(userId, 'slots');
+    if (luck !== 0 && this.rng() < Math.abs(luck)) {
+      const again = play(this.rng, { boosted: !!boost, anvils: locks.map((a) => a.cell) });
+      const value = (x: typeof r) => x.pay + (x.blade ? 190 : 0);
+      if (luck > 0 ? value(again) > value(r) : value(again) < value(r)) r = again;
+    }
     // a paid spin feeds the pot; a jackpot takes it and it starts again from the seed
     const stored = Number(this.repo.getKv('slots_pot'));
     const potBefore = (Number.isFinite(stored) && stored > 0 ? stored : POT_SEED) + (boost ? 0 : bet * POT_SHARE);
@@ -430,10 +468,47 @@ export class Casino {
 
   // ---------------------------------------------------------------- blackjack
 
-  /** A dealer hit: a card that would bust them is drawn again (DEALER_LUCK of the time). */
-  private dealerCard(hand: string[]): string {
+  /** Admin luck multipliers for every user that has one (1 = normal, not stored). */
+  luckList(): Record<string, number> {
+    try {
+      const m = JSON.parse(this.repo.getKv('casino_luck') ?? '{}') as Record<string, number>;
+      return m && typeof m === 'object' ? m : {};
+    } catch {
+      return {};
+    }
+  }
+  /** A user's multiplier (1 when unset). */
+  luckMultiplier(userId: string): number {
+    const v = this.luckList()[userId];
+    return typeof v === 'number' && v > 0 ? v : 1;
+  }
+  /** Hidden luck (−1…1) for this user in this game. */
+  luckOf(userId: string, game: 'bj' | 'slots'): number {
+    const m = this.luckMultiplier(userId);
+    return m === 1 ? 0 : luckFor(game, m).luck;
+  }
+  /** Set a user's multiplier; 1 (or null) clears it. */
+  setLuck(userId: string, mult: number | null): void {
+    const m = this.luckList();
+    if (mult && mult > 0 && mult !== 1) m[userId] = mult;
+    else delete m[userId];
+    this.repo.setKv('casino_luck', JSON.stringify(m));
+  }
+
+  /** A dealer hit: a card that would bust them is drawn again (DEALER_LUCK, adjusted by the player's luck). */
+  private dealerCard(hand: string[], userId?: string): string {
     const c = this.card();
-    return handValue([...hand, c]).total > 21 && this.rng() < DEALER_LUCK ? this.card() : c;
+    const l = userId ? this.luckOf(userId, 'bj') : 0;
+    const chance = l >= 0 ? DEALER_LUCK * (1 - l) : DEALER_LUCK + (1 - DEALER_LUCK) * -l;
+    return handValue([...hand, c]).total > 21 && this.rng() < chance ? this.card() : c;
+  }
+  /** A player hit / double: lucky players get busting cards redrawn, unlucky ones safe cards. */
+  private playerCard(hand: string[], userId: string): string {
+    const c = this.card();
+    const l = this.luckOf(userId, 'bj');
+    if (l === 0) return c;
+    const busts = handValue([...hand, c]).total > 21;
+    return (l > 0 ? busts : !busts) && this.rng() < Math.abs(l) ? this.card() : c;
   }
 
   private card(): string {
@@ -493,12 +568,12 @@ export class Casino {
       const hand = sp.hands[sp.active]!;
       if (action === 'd') {
         if (hand.length !== 2 || sp.doubled[sp.active]) throw new CasinoError('You can only double on the first two cards of a hand.');
-        hand.push(this.card());
+        hand.push(this.playerCard(hand, userId));
         sp.doubled[sp.active] = true;
         if (!this.repo.casinoRaise(id, userId, base, JSON.stringify(s), this.now())) throw new CasinoError(`Doubling needs another ${base.toLocaleString('en-US')} points.`);
         sp.active++;
       } else if (action === 'h') {
-        hand.push(this.card());
+        hand.push(this.playerCard(hand, userId));
         if (handValue(hand).total >= 21) sp.active++;
       } else {
         sp.active++;
@@ -506,12 +581,12 @@ export class Casino {
       this.advanceSplit(id, s);
     } else if (action === 'd') {
       if (s.p.length !== 2 || s.doubled) throw new CasinoError('You can only double on your first two cards.');
-      s.p.push(this.card());
+      s.p.push(this.playerCard(s.p, userId));
       s.doubled = true;
       if (!this.repo.casinoRaise(id, userId, g.bet, JSON.stringify(s), this.now())) throw new CasinoError(`Doubling needs another ${g.bet.toLocaleString('en-US')} points.`);
       this.finish(id, s);
     } else if (action === 'h') {
-      s.p.push(this.card());
+      s.p.push(this.playerCard(s.p, userId));
       if (handValue(s.p).total >= 21) this.finish(id, s);
       else this.repo.casinoUpdate(id, JSON.stringify(s), this.now());
     } else {
@@ -537,7 +612,7 @@ export class Casino {
     const g = this.repo.casinoGet(id)!;
     const base = s.base ?? g.bet / 2;
     if (!sp.hands.every((h) => handValue(h).total > 21)) {
-      while (handValue(s.d).total < 17) s.d.push(this.dealerCard(s.d));
+      while (handValue(s.d).total < 17) s.d.push(this.dealerCard(s.d, g.user_id));
     }
     const dealer = handValue(s.d).total;
     sp.results = sp.hands.map((h): BjResult => {
@@ -562,7 +637,8 @@ export class Casino {
     const me = handValue(s.p).total;
     if (me > 21) s.result = 'bust';
     else {
-      while (handValue(s.d).total < 17) s.d.push(this.dealerCard(s.d)); // stands on soft 17
+      const userId = this.repo.casinoGet(id)?.user_id;
+      while (handValue(s.d).total < 17) s.d.push(this.dealerCard(s.d, userId)); // stands on soft 17
       const dealer = handValue(s.d).total;
       s.result = bjResult(me, dealer);
     }
