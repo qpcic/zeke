@@ -6,6 +6,7 @@ import { QUEUE_LABEL } from '../riot/types.ts';
 import type { PlayerRow } from '../db/repo.ts';
 import type { CurrentGameInfo } from '../riot/types.ts';
 import type { LiveSeen } from './tracker.ts';
+import { assignRoles, roleCounts, type RoleCounts } from './liveRoles.ts';
 import type { LogPoster, Reply } from './service.ts';
 
 /**
@@ -157,6 +158,7 @@ export class Bets {
     const ranked = this.rankedQueues();
     const sd = this.assets ? await this.assets.staticData('').catch(() => null) : null;
     const drafts = new Map<number, Promise<{ png: Buffer; history: string | null } | null>>(); // one render per game, shared by servers
+    let counts: RoleCounts | null = null; // champion role stats, loaded once per tick when needed
     for (const { player, game } of live) {
       const queueId = game.gameQueueConfigId ?? 0;
       if (!ranked.includes(queueId)) continue;
@@ -200,7 +202,12 @@ export class Bets {
           // the draft looked up everyone's rank, so the odds come from the rank cache
           const w = this.winChance(game, me.teamId, queueId);
           const avgText = (v: number | null) => (v === null ? '?' : formatRank(rankAt(Math.round(v)) as Rank));
-          this.repo.setBetRoundOdds(id, odds(w.p), odds(1 - w.p), JSON.stringify(this.markets(focus.puuid)),
+          // supports: no kills or CS/min bets when this player is guessed to be the support
+          counts ??= roleCounts(this.repo.championRoleCounts());
+          const team = game.participants.filter((p) => p.teamId === me.teamId);
+          const roles = assignRoles(team.map((p) => ({ championId: p.championId, spells: [p.spell1Id, p.spell2Id] })), counts);
+          const support = roles[team.indexOf(me)] === 'UTILITY';
+          this.repo.setBetRoundOdds(id, odds(w.p), odds(1 - w.p), JSON.stringify(this.markets(focus.puuid, { support })),
             JSON.stringify({ p: Math.round(w.p * 100), mine: avgText(w.mine), theirs: avgText(w.theirs) }));
           const reply = this.roundReply(this.repo.getBetRound(id)!);
           // the draft goes on the message as its own image: Discord shows it much bigger than inside the embed
@@ -452,7 +459,7 @@ export class Bets {
   }
 
   /** Prop lines from the player's recent stored games (their averages, so both sides are fair). */
-  private markets(puuid: string): Market[] {
+  private markets(puuid: string, opts: { support?: boolean } = {}): Market[] {
     const games = this.repo.cachedMatchesWith(puuid)
       .filter((m) => m.info.gameDuration > 600)
       .sort((a, b) => (b.info.gameEndTimestamp ?? 0) - (a.info.gameEndTimestamp ?? 0))
@@ -473,11 +480,12 @@ export class Bets {
     };
     const cs = games.map((m) => csPerMin(m, puuid)).filter((x): x is number => x !== null);
     return [
-      { key: 'kills', line: line(avg((x) => x.me.kills, 5)), odds: ou },
+      // supports: no kills or CS/min bets
+      ...(opts.support ? [] : [{ key: 'kills', line: line(avg((x) => x.me.kills, 5)), odds: ou } as Market]),
       { key: 'deaths', line: line(avg((x) => x.me.deaths, 5)), odds: ou },
       { key: 'time', line: GAME_TIME_LINE, odds: this.timeOdds(mine.map((x) => x.min)) },
       // CS/min: the line is their average to one decimal (a tie is near impossible)
-      { key: 'cspm', line: Math.max(0.5, Math.round((cs.length >= 3 ? cs.reduce((s, v) => s + v, 0) / cs.length : 6) * 10) / 10), odds: ou },
+      ...(opts.support ? [] : [{ key: 'cspm', line: Math.max(0.5, Math.round((cs.length >= 3 ? cs.reduce((s, v) => s + v, 0) / cs.length : 6) * 10) / 10), odds: ou } as Market]),
       yesNo('topdmg', (m) => topDamage(m, puuid)),
       yesNo('soul', (m, t) => gotSoul(m, t)),
       yesNo('ft', (m, t) => gotFirstTower(m, t)),
