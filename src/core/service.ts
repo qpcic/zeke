@@ -1182,6 +1182,7 @@ export class Service {
         .filter((r) => r.win && !r.remake && typeof r.lp_delta === 'number' && r.lp_delta > 0 && (r.note === null || r.note === 'exact'))
         .slice(-15).map((r) => r.lp_delta!);
       let ladderPos: string | null = null;
+      let apexNext: string | null = null;
       if (isApex(e.tier)) {
         const ap = await this.apexPosition(player.platform, queueType, player.puuid).catch(() => null);
         if (ap) ladderPos = `#${ap.pos.toLocaleString('en-US')} on ${PLATFORM_LABEL[player.platform]}`;
@@ -1193,11 +1194,11 @@ export class Service {
           const text = ta.wins === 0
             ? `past the ${next} cutoff (${ta.cutoff.toLocaleString('en-US')} LP)`
             : `~${ta.wins} win${ta.wins === 1 ? '' : 's'} to ${next} (${ta.cutoff.toLocaleString('en-US')} LP)`;
-          ladderPos = ladderPos ? `${ladderPos} · ${text}` : text;
+          apexNext = text;
         }
       }
       const tn = winsToNext(rank, gains);
-      const toNext = tn ? `~${tn.wins} win${tn.wins === 1 ? "" : "s"} to ${formatTierDiv({ ...tn.next, lp: 0 })}` : null;
+      const toNext = apexNext ?? (tn ? `~${tn.wins} win${tn.wins === 1 ? "" : "s"} to ${formatTierDiv({ ...tn.next, lp: 0 })}` : null);
       return { label, rank, wins: e.wins, losses: e.losses, ladderPos, hotStreak: e.hotStreak, toNext };
     };
     const queues = await Promise.all([card('RANKED_SOLO_5x5', 'Solo/Duo'), card('RANKED_FLEX_SR', 'Flex'), card('RANKED_PREMADE_5x5', 'Ranked 5s')]);

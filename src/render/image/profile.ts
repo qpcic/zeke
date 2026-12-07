@@ -13,7 +13,7 @@ export interface QueueCard {
   /** "#152 on EUNE" for Master+, else null */
   ladderPos: string | null;
   hotStreak: boolean;
-  /** e.g. "~3 wins to Diamond IV" (non-apex, from recorded LP gains) */
+  /** e.g. "~3 wins to Diamond IV", or for Master / GM "~14 wins to Challenger (1,034 LP)" (from recorded LP gains) */
   toNext?: string | null;
 }
 export interface ProfileData {
@@ -262,14 +262,16 @@ function drawQueue(ctx: SKRSContext2D, x: number, y: number, w: number, h: numbe
   ctx.fillStyle = C.text;
   ctx.font = font(600, 16);
   ctx.fillText(`${q.rank.lp} LP`, cx, y + 172);
-  if (q.ladderPos) {
-    ctx.fillStyle = C.sub;
+  // ladder position and "wins to …" each get their own line (both for Master / GM)
+  ctx.fillStyle = C.sub;
+  if (q.ladderPos && q.toNext) {
     ctx.font = font(600, 13);
-    ctx.fillText(fit(ctx, q.ladderPos, w - 20), cx, y + 194);
-  } else if (q.toNext) {
-    ctx.fillStyle = C.sub;
+    ctx.fillText(fit(ctx, q.ladderPos, w - 20), cx, y + 189);
+    ctx.font = font(600, 12);
+    ctx.fillText(fit(ctx, q.toNext, w - 20), cx, y + 205);
+  } else if (q.ladderPos || q.toNext) {
     ctx.font = font(600, 13);
-    ctx.fillText(fit(ctx, q.toNext, w - 20), cx, y + 194);
+    ctx.fillText(fit(ctx, (q.ladderPos ?? q.toNext)!, w - 20), cx, y + 194);
   }
   ctx.textAlign = 'left';
 
