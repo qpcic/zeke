@@ -83,20 +83,20 @@ test('$casino: lobby, blackjack (stand, double, natural, bust, idle), slots', as
   assert.equal(casino.balance('u1'), 900 - 200 + 400);
   assert.equal(casino.seal('u1'), 1);
 
-  // natural: 3:2, and 1 Dark Seal stack makes the 150 winnings 165
+  // natural: 6:5, and 1 Dark Seal stack makes the 120 winnings 132
   service.casinoRng = deck('A', 'K', '9', '7');
   h = await casino.bjStart('g1', 'c1', 'u1', '100');
-  assert.match(h.reply.embed.description!, /Blackjack!\*\* Won \*\*265\*\* \(Dark Seal \+10%\)/);
-  assert.equal(casino.balance('u1'), 1100 - 100 + 265);
+  assert.match(h.reply.embed.description!, /Blackjack!\*\* Won \*\*232\*\* \(Dark Seal \+10%\)/);
+  assert.equal(casino.balance('u1'), 1100 - 100 + 232);
   assert.equal(casino.seal('u1'), 2);
 
-  // hit to bust: −2 stacks (never below 0)
+  // hit to bust: a loss takes every stack
   service.casinoRng = deck('T', '6', '9', '7', 'Q');
   h = await casino.bjStart('g1', 'c1', 'u1', '50');
   r = await casino.bjAction(h.id, 'u1', 'h');
   assert.match(r.embed.description!, /Bust: −50/);
   assert.match(r.embed.description!, /Dark Seal -2 → \*\*0\/10\*\*/);
-  assert.equal(casino.balance('u1'), 1215);
+  assert.equal(casino.balance('u1'), 1182);
   assert.equal(casino.seal('u1'), 0);
 
   // a hand left alone stands after 10 minutes and its post is updated
@@ -108,7 +108,7 @@ test('$casino: lobby, blackjack (stand, double, natural, bust, idle), slots', as
   await service.lpTick();
   const edited = [...msgs.values()].find((m) => m.channelId === 'c1')!;
   assert.match(edited.reply.embed.description!, /You win: won \*\*200\*\* \*\(stood after 10 min idle\)\*/);
-  assert.equal(casino.balance('u1'), 1315);
+  assert.equal(casino.balance('u1'), 1282);
 
   // can't bet more than you have
   await assert.rejects(casino.bjStart('g1', 'c1', 'u1', '99999'), /from 1 to 1,315/);
@@ -119,7 +119,7 @@ test('$casino: lobby, blackjack (stand, double, natural, bust, idle), slots', as
   await assert.rejects(casino.spin('g1', 'c1', 'u1', '5'), /at least 10/);
   const s = await casino.spin('g1', 'c1', 'u1', '10');
   assert.match(s.embed.description!, /BIG WIN: 250,000/, s.embed.description);
-  assert.equal(casino.balance('u1'), 1315 + 249_990);
+  assert.equal(casino.balance('u1'), 1282 + 249_990);
   assert.equal(s.files[0]!.name, 'slots.png');
   assert.equal(s.embed.image!.url, 'attachment://slots.png');
   assert.equal((s.components![0] as any).components[0].custom_id, 'cas:sla:u1:10');
@@ -275,7 +275,7 @@ test('blackjack split: two hands played in turn, paid on their own, Dark Seal pe
   assert.match(r.embed.description!, /Hand 2: ❌ lost −100/);
   assert.match(r.embed.description!, /Total: won \*\*200\*\*/);
   assert.equal(casino.balance('u2'), 1000);
-  assert.equal(casino.seal('u2'), 0, 'a win (+1) and a loss (−2), never below 0');
+  assert.equal(casino.seal('u2'), 0, 'a losing hand takes every stack, even next to a win');
 
   // K + Q splits (both worth 10); 10 + 9 doesn't
   service.casinoRng = deck('K', 'Q', '9', '7');

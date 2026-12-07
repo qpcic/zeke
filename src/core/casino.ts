@@ -55,13 +55,26 @@ export const canSplitPair = (cards: string[]) => cards.length === 2 && splitRank
 export const BJ_PAYS: Record<BjResult, number> = { blackjack: 2.5, win: 2, dealer_bust: 2, push: 1, lose: 0, bust: 0, dealer_blackjack: 0 };
 
 /**
- * Dark Seal (blackjack): every win is a stack, every loss takes SEAL_LOSS stacks (a push changes
- * nothing). Each stack adds SEAL_STEP to what a win makes (the winnings, not the stake), up to
+ * Dark Seal (blackjack): every win is a stack, any loss takes them all (a push changes nothing). Each stack adds SEAL_STEP to what a win makes (the winnings, not the stake), up to
  * SEAL_MAX stacks: ×2 winnings.
  */
 export const SEAL_MAX = 10;
 export const SEAL_STEP = 0.1;
-export const SEAL_LOSS = 2;
+/** Stacks a loss takes: all of them. */
+export const SEAL_LOSS = SEAL_MAX;
+/**
+ * The house edge lives in the dealer's luck, not in the rules: when a card the dealer draws
+ * (a hit, not the first two) would bust them, it's drawn again with this chance (once; the new
+ * card can bust too). Standard rules otherwise (3:2, ties push, any dealer bust you win).
+ * With the Dark Seal (a loss takes every stack) this returns ~90.0% of everything bet (exact,
+ * infinite deck, best play per stack count; 0 luck = ~103.7%, 0.5 = ~95.7%, 1 = ~89.0%).
+ */
+export const DEALER_LUCK = 0.91;
+/** How a hand that didn't bust ends against the dealer's final total. */
+export function bjResult(me: number, dealer: number): BjResult {
+  if (dealer > 21) return 'dealer_bust';
+  return me > dealer ? 'win' : me === dealer ? 'push' : 'lose';
+}
 const WINS: BjResult[] = ['blackjack', 'win', 'dealer_bust'];
 const LOSSES: BjResult[] = ['lose', 'bust', 'dealer_blackjack'];
 /** What a settled hand pays (stake included) with this many Dark Seal stacks. */
@@ -135,7 +148,7 @@ export class Casino {
           },
           {
             name: '🃏 Blackjack',
-            value: `Beat the dealer without going over 21. **Hit**, **Stand**, **Double** (one more card, twice the bet) or **Split** a pair into two hands (once; split aces get one card each). Blackjack pays **3:2**, a win **2×**, a tie gets your bet back. The dealer stands on soft 17, and **your 21 beats the dealer's 21**.\n🩸 **Dark Seal**: every win is a stack, every loss takes ${SEAL_LOSS}. Each stack adds 10% to your winnings, up to ${SEAL_MAX} (×2). You have **${this.seal(userId)}**.`,
+            value: `Beat the dealer without going over 21. **Hit**, **Stand**, **Double** (one more card, twice the bet) or **Split** a pair into two hands (once; split aces get one card each). Blackjack pays **3:2**, a win **2×**, a tie gets your bet back. The dealer stands on soft 17.\n🩸 **Dark Seal**: every win is a stack, **one loss takes them all**. Each stack adds 10% to your winnings, up to ${SEAL_MAX} (×2). You have **${this.seal(userId)}**.`,
             inline: false,
           },
           {
@@ -417,6 +430,12 @@ export class Casino {
 
   // ---------------------------------------------------------------- blackjack
 
+  /** A dealer hit: a card that would bust them is drawn again (DEALER_LUCK of the time). */
+  private dealerCard(hand: string[]): string {
+    const c = this.card();
+    return handValue([...hand, c]).total > 21 && this.rng() < DEALER_LUCK ? this.card() : c;
+  }
+
   private card(): string {
     return `${RANKS[Math.floor(this.rng() * 13)]}${Math.floor(this.rng() * 4)}`;
   }
@@ -432,7 +451,7 @@ export class Casino {
   private settleHand(id: number, s: BjState): void {
     const g = this.repo.casinoGet(id)!;
     const before = this.seal(g.user_id);
-    const after = WINS.includes(s.result!) ? Math.min(SEAL_MAX, before + 1) : LOSSES.includes(s.result!) ? Math.max(0, before - SEAL_LOSS) : before;
+    const after = WINS.includes(s.result!) ? Math.min(SEAL_MAX, before + 1) : LOSSES.includes(s.result!) ? 0 : before;
     s.seal = before;
     s.sealChange = after - before;
     if (this.repo.casinoSettle(id, JSON.stringify(s), bjPayout(g.bet, s.result!, before), this.now())) {
@@ -518,20 +537,19 @@ export class Casino {
     const g = this.repo.casinoGet(id)!;
     const base = s.base ?? g.bet / 2;
     if (!sp.hands.every((h) => handValue(h).total > 21)) {
-      while (handValue(s.d).total < 17) s.d.push(this.card());
+      while (handValue(s.d).total < 17) s.d.push(this.dealerCard(s.d));
     }
     const dealer = handValue(s.d).total;
     sp.results = sp.hands.map((h): BjResult => {
       const me = handValue(h).total;
       if (me > 21) return 'bust';
-      if (dealer > 21) return 'dealer_bust';
-      return me > dealer || (me === 21 && dealer === 21) ? 'win' : me === dealer ? 'push' : 'lose';
+      return bjResult(me, dealer);
     });
     sp.active = 2;
     const before = this.seal(g.user_id);
     const payout = sp.results.reduce((n, r, i) => n + bjPayout(base * (sp.doubled[i] ? 2 : 1), r, before), 0);
-    const delta = sp.results.reduce((n, r) => n + (WINS.includes(r) ? 1 : LOSSES.includes(r) ? -SEAL_LOSS : 0), 0);
-    const after = Math.max(0, Math.min(SEAL_MAX, before + delta));
+    // any losing hand takes every stack; otherwise each winning hand adds one
+    const after = sp.results.some((r) => LOSSES.includes(r)) ? 0 : Math.min(SEAL_MAX, before + sp.results.filter((r) => WINS.includes(r)).length);
     s.result = payout > g.bet ? 'win' : payout === g.bet ? 'push' : 'lose';
     s.seal = before;
     s.sealChange = after - before;
@@ -544,11 +562,9 @@ export class Casino {
     const me = handValue(s.p).total;
     if (me > 21) s.result = 'bust';
     else {
-      while (handValue(s.d).total < 17) s.d.push(this.card()); // stands on soft 17
+      while (handValue(s.d).total < 17) s.d.push(this.dealerCard(s.d)); // stands on soft 17
       const dealer = handValue(s.d).total;
-      // house rule: your 21 beats the dealer's 21 (dealer naturals are settled at the deal).
-      // Cuts the house edge from ~1.09% to ~0.59% (infinite deck, basic strategy, before Dark Seal).
-      s.result = dealer > 21 ? 'dealer_bust' : me > dealer || (me === 21 && dealer === 21) ? 'win' : me === dealer ? 'push' : 'lose';
+      s.result = bjResult(me, dealer);
     }
     this.settleHand(id, s);
   }
@@ -636,7 +652,7 @@ export class Casino {
           done ? `-# ${fmt(this.balance(g.user_id))} points left` : '',
         ].filter(Boolean).join('\n'),
         ...(png ? { image: { url: 'attachment://blackjack.png' } } : {}),
-        footer: { text: done ? "Points aren't real" : `Dealer stands on soft 17 · blackjack pays 3:2 · Dark Seal: win +1, loss −${SEAL_LOSS}` },
+        footer: { text: done ? "Points aren't real" : 'Dealer stands on soft 17 · blackjack pays 3:2 · Dark Seal: win +1, a loss takes all' },
       },
       files: png ? [{ name: 'blackjack.png', data: png }] : [],
       clearAttachments: true,
