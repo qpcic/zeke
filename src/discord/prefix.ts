@@ -1,3 +1,4 @@
+import { amountValue } from '../core/bets.ts';
 import { luckFor } from '../core/casino.ts';
 import { cleanRiotText } from '../riot/riotId.ts';
 import { AttachmentBuilder, PermissionFlagsBits, type Message } from 'discord.js';
@@ -136,8 +137,8 @@ export function parsePrefix(
     for (const w of words) {
       if (/^(heads?|h)$/i.test(w)) req.coinSide = 'heads';
       else if (/^(tails?|t)$/i.test(w)) req.coinSide = 'tails';
-      else if (/^(open|anyone|all)$/i.test(w)) req.coinOpen = true;
-      else if (!req.amount) req.amount = w;
+      else if (/^(open|anyone|everyone)$/i.test(w)) req.coinOpen = true;
+      else if (!req.amount) req.amount = w; // "500", "50k", "2.5m", "all", "half"
     }
     return req;
   }
@@ -408,7 +409,7 @@ export function createPrefixHandler(
         case 'wallets': {
           const sub = (rest[0] ?? 'help').toLowerCase();
           const userOf = (s: string | undefined) => /^<@!?(\d+)>$/.exec(s ?? '')?.[1] ?? (/^\d{15,21}$/.test(s ?? '') ? s : undefined);
-          const amountOf = (s: string | undefined) => (s && /^-?\d[\d,_]*k?$/i.test(s) ? Math.round(Number(s.replace(/[,_k]/gi, '')) * (/k$/i.test(s) ? 1000 : 1)) : NaN);
+          const amountOf = (s: string | undefined) => (s ? (s.startsWith('-') ? -amountValue(s.slice(1)) : amountValue(s)) : NaN);
           const fmt = (n: number) => n.toLocaleString('en-US');
           const done = (title: string, d: string, color: number = COLORS.info) => send({ title: `💰 ${title}`, description: d, color });
           const bets = service.bets;

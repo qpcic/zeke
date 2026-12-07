@@ -499,7 +499,7 @@ export class Bets {
 
   /** /pay: send some of your points to someone. Needs a linked account (like betting). */
   pay(guildId: string | null, from: string, to: string | undefined, amountInput: string | undefined, toIsBot = false, prefix = '/'): Reply {
-    const usage = `Usage: \`${prefix}pay @user <amount>\` (100, 1k, half or all)`;
+    const usage = `Usage: \`${prefix}pay @user <amount>\` (100, 50k, 2.5m, half or all)`;
     if (!to) throw new BetError(usage);
     if (to === from) throw new BetError("You can't pay yourself.");
     if (toIsBot) throw new BetError("Bots don't need points.");
@@ -508,7 +508,7 @@ export class Bets {
     if (!amountInput) throw new BetError(usage);
     if (points < 1) throw new BetError("You don't have any points to send.");
     const amount = parseAmount(amountInput, points);
-    if (amount === null) throw new BetError(`Send a whole number from 1 to ${points.toLocaleString('en-US')} (or "half" / "all").`);
+    if (amount === null) throw new BetError(`Send a whole number from 1 to ${points.toLocaleString('en-US')} (or 50k, 2.5m, "half", "all").`);
     if (!this.repo.transferPoints(guildId, from, to, amount, START_POINTS, this.now())) throw new BetError("You don't have that many points.");
     const fmt = (n: number) => n.toLocaleString('en-US');
     return {
@@ -768,7 +768,7 @@ export class Bets {
             inline: false,
           },
         ],
-        footer: { text: 'Amounts: 250, 1k, half or all' },
+        footer: { text: 'Amounts: 250, 50k, 2.5m, half or all' },
       },
       files: [],
     };
@@ -830,10 +830,20 @@ export class Bets {
   }
 }
 
-/** "250", "1,000", "all", "half" → a stake within the balance, or null. */
+/** "250", "1,000", "50k", "2.5m", "1b" → a number of points (not checked against a balance), or NaN. */
+export function amountValue(input: string): number {
+  const s = input.trim().toLowerCase().replace(/[,\s_]/g, '');
+  const m = /^(\d+(?:\.\d+)?)([kmb]?)$/.exec(s);
+  if (!m) return NaN;
+  const n = Number(m[1]) * ({ '': 1, k: 1e3, m: 1e6, b: 1e9 } as Record<string, number>)[m[2]!]!;
+  return Number.isInteger(Math.round(n * 1e6) / 1e6) ? Math.round(n) : NaN; // "1.5k" yes, "1.2345k" no
+}
+/** Words / suffixes that read as an amount: "500", "50k", "2.5m", "all", "half", "max". */
+export const isAmountWord = (w: string) => /^(all|allin|all-in|max|half)$/i.test(w) || !Number.isNaN(amountValue(w));
+/** "250", "1,000", "50k", "2.5m", "all", "half" → a stake within the balance, or null. */
 export function parseAmount(input: string, balance: number): number | null {
   const s = input.trim().toLowerCase().replace(/[,\s_]/g, '');
-  const n = s === 'all' || s === 'allin' ? balance : s === 'half' ? Math.floor(balance / 2) : /^\d+k$/.test(s) ? Number(s.slice(0, -1)) * 1000 : /^\d+$/.test(s) ? Number(s) : NaN;
+  const n = s === 'all' || s === 'allin' || s === 'all-in' || s === 'max' ? balance : s === 'half' ? Math.floor(balance / 2) : amountValue(s);
   return Number.isInteger(n) && n >= 1 && n <= balance ? n : null;
 }
 

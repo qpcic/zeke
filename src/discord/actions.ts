@@ -29,7 +29,7 @@ export interface CommandRequest {
   coinOpen?: boolean;
   /** Channel the command was typed in (the casino channel check). */
   inChannelId?: string | null;
-  /** /pay amount: "500", "1k", "half", "all" */
+  /** /pay amount: "500", "50k", "2.5m", "half", "all" */
   amount?: string;
   guildId: string | null;
   canManageGuild: boolean;

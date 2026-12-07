@@ -14,7 +14,7 @@ export function casinoModal(game: 'bj' | 'sl', balance: number, opts: { customId
       components: [{
         type: 4, custom_id: 'amount', style: 1, required: true, max_length: 12,
         label: `Bet (you have ${balance.toLocaleString('en-US')})`.slice(0, 45),
-        placeholder: '100, 1k, half or all',
+        placeholder: '100, 50k, 2.5m, half or all',
         value: String(opts.value ?? Math.min(100, Math.max(1, balance))),
       }],
     }],
@@ -32,7 +32,7 @@ export function coinflipModal(balance: number) {
         components: [{
           type: 4, custom_id: 'amount', style: 1, required: true, max_length: 12,
           label: `Bet (you have ${balance.toLocaleString('en-US')})`.slice(0, 45),
-          placeholder: '100, 1k, half or all',
+          placeholder: '100, 50k, 2.5m, half or all',
           value: String(Math.min(100, Math.max(1, balance))),
         }],
       },
