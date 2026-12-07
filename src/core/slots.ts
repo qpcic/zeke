@@ -28,7 +28,7 @@
  * bet).
  * Gambler's Blade lands about one spin in 115 (rarer than the Crown, at most one a grid); its 5
  * boosted spins are worth ~19× the bet. Fulmination lands about one spin in ~45 (~5× the bet).
- * All in: ~98% back on average (Blade ~17%); the rare items and specials were made ~30–37% rarer
+ * All in (2026-12-07): ~90% back on average, after TWO_PAY 0.37 → 0.308. Before that: ~98% back on average (Blade ~17%); the rare items and specials were made ~30–37% rarer
  * to get there. Since 2026-12-06 the Stat Anvil (3 locked wilds) lands about one spin in 740 and
  * locks for 5 spins, and the Wildcard weight went 5.34 → 4.5 to pay for it: ~98% back on
  * average (simulated, 4 × 2M spins: 97.3 / 98.5 / 98.1 / 98.5; without the cut it was ~156% at one
@@ -102,7 +102,8 @@ export const TWILIGHT_MULT = 2;
 export const RECIPE: SymKey[] = ['BF', 'PX', 'CL'];
 export const RECIPE_PAY = 20;
 /** 2 of a kind from reel 1 pays this share of the item's 3-of-a-kind prize (0: off). */
-export const TWO_PAY = 0.37;
+// 0.37 → 0.308 on 2026-12-07 for a ~90% return (each 0.01 is ~1.3% of return; 2 × 3.8M spins: 98.1% at 0.37)
+export const TWO_PAY = 0.308;
 /** Mejai's anywhere that aren't enough for free spins still pay (line bets, by count). */
 export const SCATTER_PAYS: Record<number, number> = { 2: 2 };
 export const FREE_SPINS: Record<number, number> = { 3: 10, 4: 15, 5: 25 };

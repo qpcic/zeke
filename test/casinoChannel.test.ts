@@ -12,20 +12,43 @@ function deck(...ranks: string[]): () => number {
   return () => vals[i++ % vals.length]!;
 }
 
-test('blackjack: your 21 beats the dealer\'s 21; other ties still push', async () => {
+test('blackjack: ties push (21s too), a dealer 22 pushes, 6:5 naturals, one loss empties the Dark Seal', async () => {
   const { service } = setup();
   const casino = service.casino;
   // you: T 6, hit 5 = 21 · dealer: 9 7, draws 5 = 21
   service.casinoRng = deck('T', '6', '9', '7', '5', '5');
   let h = await casino.bjStart('g1', 'c1', 'u1', '100');
   let r = await casino.bjAction(h.id, 'u1', 'h');
-  assert.match(r.embed.description!, /You win: won \*\*200\*\*/);
+  assert.match(r.embed.description!, /Push: your 100 back/);
 
-  // 20 vs 20 is still a push
+  // 20 vs 20 is a push
   service.casinoRng = deck('T', 'Q', 'K', 'J');
   h = await casino.bjStart('g1', 'c1', 'u1', '100');
   r = await casino.bjAction(h.id, 'u1', 's');
   assert.match(r.embed.description!, /Push: your 100 back/);
+
+  // you stand on 20; dealer 9 7 draws a 6 = 22: a push, not a dealer bust
+  service.casinoRng = deck('T', 'K', '9', '7', '6');
+  h = await casino.bjStart('g1', 'c1', 'u1', '100');
+  r = await casino.bjAction(h.id, 'u1', 's');
+  assert.match(r.embed.description!, /Dealer 22 is a push: your 100 back/);
+  // dealer 9 7 draws a 7 = 23: you win
+  service.casinoRng = deck('T', 'K', '9', '7', '7');
+  h = await casino.bjStart('g1', 'c1', 'u1', '100');
+  r = await casino.bjAction(h.id, 'u1', 's');
+  assert.match(r.embed.description!, /Dealer busts: won \*\*200\*\*/);
+
+  // 6:5 natural; build stacks, then one loss takes them all
+  service.casinoRng = deck('A', 'K', '9', '7');
+  h = await casino.bjStart('g1', 'c1', 'u5', '100');
+  assert.match(h.reply.embed.description!, /Blackjack!\*\* Won \*\*220\*\*/);
+  assert.equal(casino.seal('u5'), 1);
+  service.casinoRng = deck('T', '9', 'T', '7');
+  await casino.bjAction((await casino.bjStart('g1', 'c1', 'u5', '10')).id, 'u5', 's');
+  assert.equal(casino.seal('u5'), 2);
+  service.casinoRng = deck('T', '7', 'T', '9');
+  await casino.bjAction((await casino.bjStart('g1', 'c1', 'u5', '10')).id, 'u5', 's');
+  assert.equal(casino.seal('u5'), 0);
 });
 
 test('$casino #channel: games only start there; Manage Server to set; anywhere undoes it', async () => {
