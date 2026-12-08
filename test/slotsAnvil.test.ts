@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ANVIL_COPIES, ANVIL_SPINS, drawGrid, evaluate, play, SYM, type Grid } from '../src/core/slots.ts';
+import { ANVIL_BLOCK, ANVIL_SPINS, drawGrid, evaluate, play, SYM, type Grid } from '../src/core/slots.ts';
 import { mulberry32 } from '../src/dev/mockRiot.ts';
 import { setup } from './helpers.ts';
 
@@ -53,8 +53,10 @@ test('Stat Anvil: locked squares are forced, at most one lands per grid, none in
       found = true;
       const [reel, row] = r.anvils[0]!;
       assert.equal(r.base.grid[reel]![row], r.base.twilight.includes(reel) ? 'W' : 'AN');
-      // it spawns ANVIL_COPIES - 1 more anvils on other, distinct squares
-      assert.equal(r.anvilSpawned.length, r.anvils.length * (ANVIL_COPIES - 1));
+      // it fills a 3×3 block around it: ANVIL_BLOCK reels (centred on its reel, kept on the grid) × 3 rows
+      assert.equal(r.anvilSpawned.length, ANVIL_BLOCK * 3 - 1);
+      const first = Math.min(Math.max(reel - 1, 0), 2);
+      for (const [x] of r.anvilSpawned) assert.ok(x >= first && x < first + ANVIL_BLOCK, 'inside the block');
       for (const [x, y] of r.anvilSpawned) assert.ok(!(x === reel && y === row), 'spawned on another square');
       assert.equal(new Set(r.anvilSpawned.map(([x, y]) => `${x},${y}`)).size, r.anvilSpawned.length, 'no two on one square');
     }
@@ -68,7 +70,7 @@ test('$casino slots: a locked Stat Anvil shows on your next spins and counts dow
   service.casinoRng = mulberry32(42);
   service['repo'].setKv('anvil:u1', JSON.stringify([{ cell: [2, 1], left: ANVIL_SPINS }]));
   const r = await casino.spin('g1', 'c1', 'u1', '100');
-  assert.match(r.embed.description!, new RegExp(`Stat Anvil wild: reel 3 middle \\(${ANVIL_SPINS - 1} left\\)`));
+  assert.match(r.embed.description!, new RegExp(`1 Stat Anvil wild on reel 3 \\(${ANVIL_SPINS - 1} left\\)`));
   assert.equal(casino.anvils('u1').find((a) => a.cell[0] === 2 && a.cell[1] === 1)!.left, ANVIL_SPINS - 1);
   for (let i = 0; i < ANVIL_SPINS - 1; i++) await casino.spin('g1', 'c1', 'u1', '10');
   assert.equal(casino.anvils('u1').some((a) => a.cell[0] === 2 && a.cell[1] === 1), false, 'gone after ANVIL_SPINS spins');

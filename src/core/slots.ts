@@ -14,8 +14,8 @@
  *   Angels.
  * - Lightning Rod (Arena prismatic, one per grid): lightning turns 3 random squares into Guardian
  *   Angels for that spin.
- * - Stat Anvil (one per grid, any reel): does nothing on the spin it lands on, then it and the extra
- *   anvils it spawns on random squares (ANVIL_COPIES in all) stay locked as wilds for the player's next
+ * - Stat Anvil (one per grid, any reel): does nothing on the spin it lands on, then a 3×3 block of
+ *   anvils around it (ANVIL_BLOCK reels × all 3 rows, the reels clamped to the grid) stays locked as wilds for the player's next
  *   ANVIL_SPINS spins, at the bet it landed on (paid or Gambler's Blade
  *   spins; free spin rounds don't use or count it).
  * - Twilight's Edge (Arena prismatic, reels 2–4): its whole reel turns wild and that spin's wins
@@ -119,8 +119,8 @@ export const DUAL_MULT = 2;
 export const DUAL_WILD_LINE = 20;
 /** Stat Anvil: spins a landed anvil stays locked as a wild. */
 export const ANVIL_SPINS = 5;
-/** Stat Anvil: how many locked wilds one landing anvil gives (its own square + random others). */
-export const ANVIL_COPIES = 3;
+/** Stat Anvil: a landing anvil locks a block this many reels wide (centred on its reel, kept on the grid) × all 3 rows. */
+export const ANVIL_BLOCK = 3;
 /** Twilight's Edge: each one that lands doubles that spin's wins. */
 export const TWILIGHT_MULT = 2;
 export const RECIPE: SymKey[] = ['BF', 'PX', 'CL'];
@@ -130,7 +130,7 @@ export const RECIPE_PAY = 20;
 // → 0.291 on 2026-12-08 after Mirage Blade (2.9M spins: 92.2% at 0.308); → 0.271 after Puppeteer (2.4M spins: 92.7% at 0.291);
 // → 0.209 after Mejai's free spins went ×2 → ×4 (2.4M spins: 99.2% at 0.271; now ~1.48 points per 0.01);
 // → 0.172 after Reaper's Toll (2.4M spins: 95.6% at 0.209)
-export const TWO_PAY = 0.095;
+export const TWO_PAY = 0.079;
 /** Mejai's anywhere that aren't enough for free spins still pay (line bets, by count). */
 export const SCATTER_PAYS: Record<number, number> = { 2: 2 };
 export const FREE_SPINS: Record<number, number> = { 3: 10, 4: 15, 5: 25 };
@@ -222,16 +222,21 @@ export function drawGrid(rng: () => number, opts: {
 }
 
 /** Reality Fracture: free spins after it lands. */
-export const FRACTURE_SPINS = 7;
+export const FRACTURE_SPINS = 9;
 /**
  * Reality Fracture spins pay this share of their wins (lines, scatters and any Mejai's free spins they
  * trigger). Without it a fracture (7 spins, rare items piling up, anvils at the end) was worth ~95× the
- * bet, ~48 points of return at 1 in 200.
+ * bet, ~48 points of return at 1 in 200; at 9 spins with anvils on the last 3 ~240× (×0.25 → ~61×, 31 points).
  */
-export const FRACTURE_PAY = 0.25;
+export const FRACTURE_PAY = 0.1;
+/**
+ * Spins with Stat Anvils locked (the 3×3 block, ANVIL_SPINS spins) pay this share of their wins. Nine
+ * locked wilds made each landing anvil worth ~245× the bet (~33 points of return at 1 in 740).
+ */
+export const ANVIL_PAY = 0.12;
 const scaled = (s: SpinResult, m: number): SpinResult => ({ ...s, wins: s.wins.map((w) => ({ ...w, pay: w.pay * m })), pay: s.pay * m, scatterPay: s.scatterPay * m });
 /** On the last FRACTURE_ANVIL_SPINS Reality Fracture spins, one more random square locks as a Stat Anvil wild each spin. */
-export const FRACTURE_ANVIL_SPINS = 2;
+export const FRACTURE_ANVIL_SPINS = 3;
 /** A random square for the next fracture anvil, not one in `taken`; null if none is left. */
 export function fractureAnvil(rng: () => number, taken: [number, number][]): [number, number] | null {
   const open: [number, number][] = [];
@@ -447,15 +452,15 @@ export function play(rng: () => number, opts: { boosted?: boolean; anvils?: [num
   const landedRF = drawn.some((col) => col.includes('RF'));
   const anvils: [number, number][] = [];
   drawn.forEach((col, reel) => col.forEach((k, row) => { if (k === 'AN') anvils.push([reel, row]); }));
-  // each landing Stat Anvil spawns ANVIL_COPIES - 1 more on random squares (not its own, not one already
-  // locked); both lock as wilds from the next spin, the same way
+  // each landing Stat Anvil fills a 3×3 block around it with anvils (ANVIL_BLOCK reels centred on its
+  // reel, moved in to stay on the grid, × all rows; not squares already locked); all lock as wilds from
+  // the next spin
   const anvilSpawned: [number, number][] = [];
   const taken = (r: number, w: number) =>
     [...anvils, ...anvilSpawned, ...(opts.anvils ?? [])].some(([x, y]) => x === r && y === w);
-  for (let i = 0; i < anvils.length * ANVIL_COPIES - anvils.length; i++) {
-    const open: [number, number][] = [];
-    for (let r = 0; r < REELS; r++) for (let w = 0; w < ROWS; w++) if (!taken(r, w)) open.push([r, w]);
-    if (open.length) anvilSpawned.push(open[Math.floor(rng() * open.length)]!);
+  for (const [reel] of anvils) {
+    const first = Math.min(Math.max(reel - Math.floor(ANVIL_BLOCK / 2), 0), REELS - ANVIL_BLOCK);
+    for (let r = first; r < first + ANVIL_BLOCK; r++) for (let w = 0; w < ROWS; w++) if (!taken(r, w)) anvilSpawned.push([r, w]);
   }
   const mirrored = mirage(drawn, rng);
   const pulled = puppeteer(drawn, { boosted: opts.boosted });
@@ -477,7 +482,9 @@ export function play(rng: () => number, opts: { boosted?: boolean; anvils?: [num
       base = dualPick === 0 ? top : bottom;
     }
   }
-  if (opts.fracture) base = scaled(base, FRACTURE_PAY);
+  // Reality Fracture spins and spins with locked Stat Anvils pay a share of their wins
+  const share = opts.fracture ? FRACTURE_PAY : opts.anvils?.length ? ANVIL_PAY : 1;
+  if (share !== 1) base = scaled(base, share);
   const free = { spins: 0, pay: 0, best: null as SpinResult | null, bestPay: 0 };
   // Gambler's Blade: this spin pays nothing (no lines, free spins or jackpot); the boost comes next
   if (base.grid.some((col) => col.includes('GB'))) return { base, free, jackpot: false, pay: 0, blade: true, anvils, anvilSpawned };
@@ -497,7 +504,7 @@ export function play(rng: () => number, opts: { boosted?: boolean; anvils?: [num
     const s = dualWield(g, rng)
       ? times({ ...evaluate(dualRow(g, rng() < 0.5 ? 0 : 2), st), mirage: mg, pulled: pl }, DUAL_MULT)
       : { ...evaluate(g, st), mirage: mg, pulled: pl };
-    const p = s.pay * FREE_MULT * (opts.fracture ? FRACTURE_PAY : 1);
+    const p = s.pay * FREE_MULT * share;
     free.pay += p;
     if (p > free.bestPay) { free.bestPay = p; free.best = s; }
     if (s.scatters >= 3) left += FREE_RETRIGGER;
