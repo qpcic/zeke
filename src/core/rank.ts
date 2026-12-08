@@ -55,14 +55,47 @@ export function nextDivision(r: { tier: string; division: string }): { tier: str
   return t ? { tier: t, division: isApex(t) ? 'I' : 'IV' } : null;
 }
 
+/** Riot's LP minimums for Grandmaster / Challenger (support article, Dec 2026). */
+export const APEX_FLOOR = { GRANDMASTER: 400, CHALLENGER: 800 } as const;
 /**
- * Lowest LP that still makes Grandmaster / Challenger: the LP of the last player in that tier, but
- * never below Riot's floors (200 / 500). Riot moves players at the daily ladder update, so this is
- * where you'd have to be at the next update.
+ * Grandmaster / Challenger spots per region and queue (Riot support: "Maximum Number of Players by
+ * Tier"). Unknown regions get the common 500 / 200 (solo) and 100 / 50 (flex).
  */
-export const APEX_FLOOR = { GRANDMASTER: 200, CHALLENGER: 500 } as const;
-export function apexCutoff(tier: 'GRANDMASTER' | 'CHALLENGER', lps: number[]): number {
-  return Math.max(APEX_FLOOR[tier], lps.length ? Math.min(...lps) : 0);
+const APEX_SLOTS: Record<string, { solo: [number, number]; flex: [number, number] }> = {
+  // [Grandmaster, Challenger]
+  BR1: { solo: [500, 200], flex: [500, 200] },
+  EUN1: { solo: [500, 200], flex: [100, 50] },
+  EUW1: { solo: [700, 300], flex: [500, 200] },
+  JP1: { solo: [100, 50], flex: [100, 50] },
+  KR: { solo: [700, 300], flex: [500, 200] },
+  LA1: { solo: [500, 200], flex: [100, 50] },
+  LA2: { solo: [500, 200], flex: [100, 50] },
+  NA1: { solo: [700, 300], flex: [100, 50] },
+  OC1: { solo: [100, 50], flex: [100, 50] },
+  RU: { solo: [100, 50], flex: [100, 50] },
+  TR1: { solo: [500, 200], flex: [100, 50] },
+  SG2: { solo: [700, 300], flex: [100, 50] },
+  TW2: { solo: [700, 300], flex: [100, 50] },
+  VN2: { solo: [700, 300], flex: [100, 50] },
+};
+export function apexSlots(platform: string, queueType: string): { gm: number; chall: number } | null {
+  const q = queueType === 'RANKED_SOLO_5x5' ? 'solo' : queueType === 'RANKED_FLEX_SR' ? 'flex' : null;
+  if (!q) return null;
+  const [gm, chall] = (APEX_SLOTS[platform] ?? { solo: [500, 200], flex: [100, 50] })[q];
+  return { gm, chall };
+}
+/**
+ * LP you need to pass for Grandmaster / Challenger at the next daily update: Challenger is the top
+ * `chall` players of the whole Master+ ladder, Grandmaster the next `gm`, so the cutoff is the LP of
+ * the last player inside those spots (never below Riot's minimums). Using the lowest *current*
+ * Challenger instead is wrong: they've often dropped since the last update.
+ */
+export function apexCutoffs(lpsDesc: number[], slots: { gm: number; chall: number }): { GRANDMASTER: number; CHALLENGER: number } {
+  const at = (n: number) => lpsDesc[n - 1] ?? 0; // fewer players than spots: only the minimum counts
+  return {
+    CHALLENGER: Math.max(APEX_FLOOR.CHALLENGER, at(slots.chall)),
+    GRANDMASTER: Math.max(APEX_FLOOR.GRANDMASTER, at(slots.chall + slots.gm)),
+  };
 }
 
 /**

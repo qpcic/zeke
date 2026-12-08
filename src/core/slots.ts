@@ -40,7 +40,7 @@ export type SymKey =
   | 'LS' | 'AT' | 'PX' | 'CL' | 'DG' | 'SP' | 'BF' | 'NR'
   | 'ZH' | 'IE' | 'RB' | 'BC' | 'DD'
   | 'DH' | 'HH' | 'OB' | 'GB' | 'GS' | 'DK'
-  | 'W' | 'SC' | 'TE' | 'FU' | 'AN' | 'SA';
+  | 'W' | 'SC' | 'TE' | 'FU' | 'AN' | 'SA' | 'MB' | 'PU';
 export interface SlotSymbol { key: SymKey; id: number; name: string; short: string; weight: number; pays?: [number, number, number]; prismatic?: boolean }
 
 /** Components → legendaries → Arena prismatics. Pays are for 3 / 4 / 5 on a line, × the line bet. */
@@ -75,6 +75,12 @@ export const SYMBOLS: SlotSymbol[] = [
   { key: 'SC', id: 3041, name: "Mejai's Soulstealer", short: "Mejai's", weight: 2.99 },
   // special: at most one per grid; lightning strikes FULMINATION_STRIKES random squares into Wildcards
   { key: 'FU', id: 447119, name: 'Lightning Rod', short: 'Lightning Rod', weight: 0.18, prismatic: true },
+  // special: Mirage Blade, at most one per grid, as rare as Lightning Rod: the item most of the grid
+  // shows makes MIRAGE_COPIES illusions of itself on random squares (see mirage())
+  { key: 'MB', id: 447100, name: 'Mirage Blade', short: 'Mirage Blade', weight: 0.18, prismatic: true },
+  // special: Puppeteer, at most one per grid, as rare as Lightning Rod: pulls one reel up or down a
+  // row (its items wrap round), whichever pays the most (see puppeteer())
+  { key: 'PU', id: 447123, name: 'Puppeteer', short: 'Puppeteer', weight: 0.18, prismatic: true },
   // special: Stat Anvil, any reel, at most one per grid. 'AN' = just landed (inert that spin);
   // 'SA' = locked on its square as a wild for the next ANVIL_SPINS spins (never drawn, weight 0)
   { key: 'AN', id: 220000, name: 'Stat Anvil', short: 'Stat Anvil', weight: 0.01, prismatic: true },
@@ -102,8 +108,9 @@ export const TWILIGHT_MULT = 2;
 export const RECIPE: SymKey[] = ['BF', 'PX', 'CL'];
 export const RECIPE_PAY = 20;
 /** 2 of a kind from reel 1 pays this share of the item's 3-of-a-kind prize (0: off). */
-// 0.37 → 0.308 on 2026-12-07 for a ~90% return (each 0.01 is ~1.3% of return; 2 × 3.8M spins: 98.1% at 0.37)
-export const TWO_PAY = 0.308;
+// 0.37 → 0.308 on 2026-12-07 for a ~90% return (each 0.01 is ~1.3% of return; 2 × 3.8M spins: 98.1% at 0.37);
+// → 0.291 on 2026-12-08 after Mirage Blade (2.9M spins: 92.2% at 0.308); → 0.271 after Puppeteer (2.4M spins: 92.7% at 0.291)
+export const TWO_PAY = 0.271;
 /** Mejai's anywhere that aren't enough for free spins still pay (line bets, by count). */
 export const SCATTER_PAYS: Record<number, number> = { 2: 2 };
 export const FREE_SPINS: Record<number, number> = { 3: 10, 4: 15, 5: 25 };
@@ -130,9 +137,9 @@ export const BLADE_LOCK: [number, number][] = [[2, 1], [3, 1], [4, 1]]; // middl
  * Draw a grid. `blade: false` leaves Gambler's Blade out (free spins, the Blade's own boosted spins);
  * otherwise at most one lands. `locked` forces BLADE_LOCK to Wildcards.
  */
-export function drawGrid(rng: () => number, opts: { blade?: boolean; locked?: boolean; anvils?: [number, number][]; anvil?: boolean } = {}): Grid {
+export function drawGrid(rng: () => number, opts: { blade?: boolean; locked?: boolean; anvils?: [number, number][]; anvil?: boolean; force?: 'AN' | 'GB' } = {}): Grid {
   let blades = opts.blade === false ? 1 : 0; // one already "used" → no more
-  let fulminations = 0, anvils = opts.anvil === false ? 1 : 0; // free spins: no Stat Anvils
+  let fulminations = 0, mirages = 0, puppets = 0, anvils = opts.anvil === false ? 1 : 0; // free spins: no Stat Anvils
   const grid = Array.from({ length: REELS }, (_, reel) => {
     const pool = SYMBOLS.filter((s) => s.weight > 0 && ((s.key !== 'W' && s.key !== 'TE') || wildReel(reel)));
     const pick = (p: SlotSymbol[]): SymKey => {
@@ -148,10 +155,20 @@ export function drawGrid(rng: () => number, opts: { blade?: boolean; locked?: bo
       let k = pick(pool);
       if (k === 'GB' && blades++ > 0) k = pick(pool.filter((s) => s.key !== 'GB'));
       if (k === 'FU' && fulminations++ > 0) k = pick(pool.filter((s) => s.key !== 'FU' && s.key !== 'GB'));
+      if (k === 'MB' && mirages++ > 0) k = pick(pool.filter((s) => s.key !== 'MB' && s.key !== 'FU' && s.key !== 'GB'));
+      if (k === 'PU' && puppets++ > 0) k = pick(pool.filter((s) => s.key !== 'PU' && s.key !== 'MB' && s.key !== 'FU' && s.key !== 'GB'));
       if (k === 'AN' && anvils++ > 0) k = pick(pool.filter((s) => s.key !== 'AN' && s.key !== 'FU' && s.key !== 'GB'));
       return k;
     });
   });
+  // multikill rewards: a guaranteed Stat Anvil / Gambler's Blade on a random free square (if none landed)
+  if (opts.force && !grid.some((col) => col.includes(opts.force!))) {
+    const taken = (r: number, w: number) => (opts.locked && BLADE_LOCK.some(([x, y]) => x === r && y === w)) || (opts.anvils ?? []).some(([x, y]) => x === r && y === w);
+    const open: [number, number][] = [];
+    grid.forEach((col, r) => col.forEach((k, w) => { if (!taken(r, w) && k !== 'GB' && k !== 'AN') open.push([r, w]); }));
+    const cell = open[Math.floor(rng() * open.length)];
+    if (cell) grid[cell[0]]![cell[1]] = opts.force;
+  }
   if (opts.locked) for (const [reel, row] of BLADE_LOCK) grid[reel]![row] = 'W';
   // locked Stat Anvils sit on top of whatever was drawn there
   for (const [reel, row] of opts.anvils ?? []) grid[reel]![row] = 'SA';
@@ -177,6 +194,54 @@ export function fulminate(grid: Grid, rng: () => number): [number, number][] {
   return struck;
 }
 
+/** Mirage Blade: how many illusions the grid's most common item makes of itself. */
+export const MIRAGE_COPIES = 3;
+/**
+ * Mirage Blade: with one on the grid, the paying item that shows up most (ties: the one that pays
+ * more) copies itself onto MIRAGE_COPIES random squares that show other paying items. Changes the
+ * grid; returns the item and the squares.
+ */
+export function mirage(grid: Grid, rng: () => number): { key: SymKey | null; cells: [number, number][] } {
+  if (!grid.some((col) => col.includes('MB'))) return { key: null, cells: [] };
+  const count = new Map<SymKey, number>();
+  for (const col of grid) for (const k of col) if (SYM[k].pays) count.set(k, (count.get(k) ?? 0) + 1);
+  const key = [...count.entries()].sort((a, b) => b[1] - a[1] || SYM[b[0]].pays![0] - SYM[a[0]].pays![0])[0]?.[0] ?? null;
+  if (!key) return { key: null, cells: [] };
+  const open: [number, number][] = [];
+  grid.forEach((col, reel) => col.forEach((k, row) => { if (SYM[k].pays && k !== key) open.push([reel, row]); }));
+  const cells: [number, number][] = [];
+  for (let i = 0; i < MIRAGE_COPIES && open.length; i++) {
+    const [cell] = open.splice(Math.floor(rng() * open.length), 1);
+    cells.push(cell!);
+    grid[cell![0]]![cell![1]] = key;
+  }
+  return { key, cells };
+}
+
+/**
+ * Puppeteer: with one on the grid, one reel is pulled a row up or down (its three items wrap round),
+ * whichever reel and direction pays the most; nothing moves if no pull helps. Reels holding locked
+ * squares (Stat Anvils, the Gambler's Blade row) don't move. Changes the grid; returns the move.
+ */
+export function puppeteer(grid: Grid, opts: { boosted?: boolean } = {}): { reel: number; dir: 1 | -1 } | null {
+  if (!grid.some((col) => col.includes('PU'))) return null;
+  const base = evaluate(grid).pay;
+  let best: { reel: number; dir: 1 | -1; pay: number } | null = null;
+  for (let reel = 0; reel < REELS; reel++) {
+    if (grid[reel]!.includes('SA') || (opts.boosted && BLADE_LOCK.some(([r]) => r === reel))) continue;
+    for (const dir of [1, -1] as const) {
+      const col = grid[reel]!;
+      const moved = dir === 1 ? [col[2]!, col[0]!, col[1]!] : [col[1]!, col[2]!, col[0]!];
+      const pay = evaluate(grid.map((c, r) => (r === reel ? moved : c))).pay;
+      if (pay > base && (!best || pay > best.pay)) best = { reel, dir, pay };
+    }
+  }
+  if (!best) return null;
+  const col = grid[best.reel]!;
+  grid[best.reel] = best.dir === 1 ? [col[2]!, col[0]!, col[1]!] : [col[1]!, col[2]!, col[0]!];
+  return { reel: best.reel, dir: best.dir };
+}
+
 export interface LineWin { line: number; key: SymKey | 'recipe'; count: number; pay: number; cells: [number, number][] }
 export interface SpinResult {
   /** The grid as played: a Twilight's Edge reel shows the Edge and Wildcards around it. */
@@ -185,6 +250,10 @@ export interface SpinResult {
   twilight: number[]; mult: number;
   /** What the Mejai's alone paid (line bets), e.g. a pair of them. */
   scatterPay: number;
+  /** Mirage Blade: the item that copied itself and the squares it copied onto. */
+  mirage?: { key: SymKey | null; cells: [number, number][] };
+  /** Puppeteer: the reel it pulled and which way (1 = down, −1 = up). */
+  pulled?: { reel: number; dir: 1 | -1 } | null;
   /** Squares Fulmination's lightning turned into Wildcards. */
   struck: [number, number][];
 }
@@ -249,8 +318,8 @@ export interface PlayResult {
 }
 
 /** A paid spin and any free spins it triggers. */
-export function play(rng: () => number, opts: { boosted?: boolean; anvils?: [number, number][] } = {}): PlayResult {
-  const drawn = drawGrid(rng, { ...(opts.boosted ? { blade: false, locked: true } : {}), anvils: opts.anvils });
+export function play(rng: () => number, opts: { boosted?: boolean; anvils?: [number, number][]; force?: 'AN' | 'GB' } = {}): PlayResult {
+  const drawn = drawGrid(rng, { ...(opts.boosted ? { blade: false, locked: true } : {}), anvils: opts.anvils, force: opts.boosted && opts.force === 'GB' ? undefined : opts.force });
   const anvils: [number, number][] = [];
   drawn.forEach((col, reel) => col.forEach((k, row) => { if (k === 'AN') anvils.push([reel, row]); }));
   // each landing Stat Anvil spawns ANVIL_COPIES - 1 more on random squares (not its own, not one already
@@ -263,7 +332,9 @@ export function play(rng: () => number, opts: { boosted?: boolean; anvils?: [num
     for (let r = 0; r < REELS; r++) for (let w = 0; w < ROWS; w++) if (!taken(r, w)) open.push([r, w]);
     if (open.length) anvilSpawned.push(open[Math.floor(rng() * open.length)]!);
   }
-  const base = evaluate(drawn, fulminate(drawn, rng));
+  const mirrored = mirage(drawn, rng);
+  const pulled = puppeteer(drawn, { boosted: opts.boosted });
+  const base = { ...evaluate(drawn, fulminate(drawn, rng)), mirage: mirrored, pulled };
   const free = { spins: 0, pay: 0, best: null as SpinResult | null, bestPay: 0 };
   // Gambler's Blade: this spin pays nothing (no lines, free spins or jackpot); the boost comes next
   if (base.grid.some((col) => col.includes('GB'))) return { base, free, jackpot: false, pay: 0, blade: true, anvils, anvilSpawned };
@@ -274,7 +345,9 @@ export function play(rng: () => number, opts: { boosted?: boolean; anvils?: [num
     left--;
     free.spins++;
     const g = drawGrid(rng, { blade: false, anvil: false });
-    const s = evaluate(g, fulminate(g, rng));
+    const mg = mirage(g, rng);
+    const pl = puppeteer(g);
+    const s = { ...evaluate(g, fulminate(g, rng)), mirage: mg, pulled: pl };
     const p = s.pay * FREE_MULT;
     free.pay += p;
     if (p > free.bestPay) { free.bestPay = p; free.best = s; }

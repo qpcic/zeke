@@ -3,7 +3,7 @@ import type { CasinoRow, Repo } from '../db/repo.ts';
 import { renderBlackjack } from '../render/image/blackjack.ts';
 import { renderCoin } from '../render/image/coin.ts';
 import { renderSlots } from '../render/image/slots.ts';
-import { ANVIL_COPIES, ANVIL_SPINS, BLADE_LOCK, BLADE_SPINS, FULMINATION_STRIKES, evaluate, REELS, ROWS, type Grid, FREE_MULT, FREE_SPINS, JACKPOT_EVERY, TWILIGHT_MULT, JACKPOT_SCATTERS, lineName, MIN_BET, play, POT_SEED, POT_SHARE, RECIPE_PAY, SYM, SYMBOLS } from './slots.ts';
+import { MIRAGE_COPIES, ANVIL_COPIES, ANVIL_SPINS, BLADE_LOCK, BLADE_SPINS, FULMINATION_STRIKES, evaluate, REELS, ROWS, type Grid, FREE_MULT, FREE_SPINS, JACKPOT_EVERY, TWILIGHT_MULT, JACKPOT_SCATTERS, lineName, MIN_BET, play, POT_SEED, POT_SHARE, RECIPE_PAY, SYM, SYMBOLS } from './slots.ts';
 import { parseAmount, START_POINTS } from './bets.ts';
 import type { LogPoster, Reply } from './service.ts';
 
@@ -167,6 +167,10 @@ export class Casino {
           `You have **${fmt(this.balance(userId))}** points (the same points as bets).`,
           st.games ? `Casino so far: ${st.games} game${st.games === 1 ? '' : 's'} · **${st.net >= 0 ? '+' : ''}${fmt(st.net)}** net${st.best > 0 ? ` · best +${fmt(st.best)}` : ''}` : '',
           'Pick a game, then your bet. Everyone in the channel sees how it goes.',
+          (() => {
+            const mk = this.multikillRewards(userId);
+            return mk.blades || mk.anvils ? `🔥 Multikill rewards waiting on your next spins: ${[mk.blades ? `**${mk.blades}** ${SYM.GB.short}` : '', mk.anvils ? `**${mk.anvils}** guaranteed ${SYM.AN.short} spin${mk.anvils === 1 ? '' : 's'}` : ''].filter(Boolean).join(' + ')}` : '';
+          })(),
           record?.line ?? '',
         ].filter(Boolean).join('\n'),
         ...(record ? { image: { url: 'attachment://record.png' } } : {}),
@@ -188,7 +192,10 @@ export class Casino {
               `🎲 **${SYM.W.short}** is wild (reels 2–4)`,
               `🌗 **${SYM.TE.short}** (rare, reels 2–4): its whole reel turns wild and that spin's wins are **×${TWILIGHT_MULT}**`,
               `⚡ **${SYM.FU.short}** (about 1 spin in 45): lightning turns ${FULMINATION_STRIKES} random squares into ${SYM.W.short}s`,
+              `🪞 **${SYM.MB.short}** (about 1 spin in 45): the item the grid shows most makes ${MIRAGE_COPIES} illusions of itself on other squares`,
+              `🎭 **${SYM.PU.short}** (about 1 spin in 45): pulls one reel a row up or down, whichever pays the most`,
               `🔨 **${SYM.AN.short}** (about 1 spin in 740): pays nothing that spin, then it plus ${ANVIL_COPIES - 1} random anvils are wilds for your next **${ANVIL_SPINS} spins** at that bet`,
+              `🔥 **Multikills** in your ranked games: triple = 3 spins with a guaranteed ${SYM.AN.short}, quadra = 5, penta = a guaranteed ${SYM.GB.short} + 10 anvil spins`,
               `🗡️ **${SYM.GB.short}** (about 1 spin in 115): pays nothing that spin, then your next **${BLADE_SPINS} spins are free** at that bet, middle row of reels 3–5 wild`,
               `🔨 **${SYM.BF.short} → ${SYM.PX.short} → ${SYM.CL.short}** on reels 1–3 of a line builds an **Infinity Edge**: ${RECIPE_PAY / 10}×`,
               `🎁 **${SYM.SC.short}** ×3 / ×4 / ×5 anywhere: ${FREE_SPINS[3]} / ${FREE_SPINS[4]} / ${FREE_SPINS[5]} free spins, wins ×${FREE_MULT}`,
@@ -326,20 +333,44 @@ export class Casino {
    * Otherwise it takes the bet, feeds the pot, pays out; a Blade landing pays nothing and sets up
    * the boosted spins. Renders the grid.
    */
+  /** Multikill rewards waiting for this player's next spins (from real ranked games). */
+  multikillRewards(userId: string): { anvils: number; blades: number } {
+    try {
+      const v = JSON.parse(this.repo.getKv(`multikill:${userId}`) ?? 'null') as { anvils?: number; blades?: number } | null;
+      return { anvils: Math.max(0, v?.anvils ?? 0), blades: Math.max(0, v?.blades ?? 0) };
+    } catch {
+      return { anvils: 0, blades: 0 };
+    }
+  }
+  /**
+   * A linked player got a multikill in a real game: triple = 3 spins with a guaranteed Stat Anvil,
+   * quadra = 5, penta = a guaranteed Gambler's Blade and 10 anvil spins. Rewards stack.
+   */
+  grantMultikill(userId: string, kills: 3 | 4 | 5): void {
+    const r = this.multikillRewards(userId);
+    if (kills === 3) r.anvils += 3;
+    else if (kills === 4) r.anvils += 5;
+    else { r.blades += 1; r.anvils += 10; }
+    this.repo.setKv(`multikill:${userId}`, JSON.stringify(r));
+  }
+
   async spin(guildId: string | null, channelId: string | null, userId: string, amountInput: string): Promise<Reply> {
     this.checkChannel(guildId, channelId);
     const boost = this.blade(userId);
+    // multikill rewards: a waiting Blade first (not during Blade spins), then guaranteed anvils
+    const mk = this.multikillRewards(userId);
+    const force: 'AN' | 'GB' | undefined = mk.blades > 0 && !boost ? 'GB' : mk.anvils > 0 ? 'AN' : undefined;
     const locks = this.anvils(userId);
     // Stat Anvils lock the bet they landed on (like the Blade), so it can't be raised mid-run
     const anvilBet = locks.find((a) => a.bet && a.bet > 0)?.bet;
     const bet = boost ? boost.bet : anvilBet ?? this.stake(userId, amountInput);
     if (!boost && bet < MIN_BET) throw new CasinoError(`Slots need at least ${MIN_BET} points (the bet is split over 10 lines).`);
-    let r = play(this.rng, { boosted: !!boost, anvils: locks.map((a) => a.cell) });
+    let r = play(this.rng, { boosted: !!boost, anvils: locks.map((a) => a.cell), force });
     // admin luck: sometimes the spin is played twice; the better (lucky) or worse (unlucky) one is kept
     // (a Gambler's Blade counts as ~19× the bet)
     const luck = this.luckOf(userId, 'slots');
     if (luck !== 0 && this.rng() < Math.abs(luck)) {
-      const again = play(this.rng, { boosted: !!boost, anvils: locks.map((a) => a.cell) });
+      const again = play(this.rng, { boosted: !!boost, anvils: locks.map((a) => a.cell), force });
       const value = (x: typeof r) => x.pay + (x.blade ? 190 : 0);
       if (luck > 0 ? value(again) > value(r) : value(again) < value(r)) r = again;
     }
@@ -362,6 +393,13 @@ export class Casino {
       ...[...r.anvils, ...r.anvilSpawned].map((cell) => ({ cell, left: ANVIL_SPINS, bet })),
     ];
     if (locks.length || r.anvils.length) this.repo.setKv(`anvil:${userId}`, JSON.stringify(anvilsNext));
+    // a multikill reward was used on this spin
+    if (force === 'GB') mk.blades--;
+    else if (force === 'AN') mk.anvils--;
+    if (force) this.repo.setKv(`multikill:${userId}`, JSON.stringify(mk));
+    const mkLine = force
+      ? `🔥 **Multikill reward:** guaranteed ${force === 'GB' ? SYM.GB.short : SYM.AN.short}${mk.blades || mk.anvils ? ` · still waiting: ${[mk.blades ? `${mk.blades} ${SYM.GB.short}` : '', mk.anvils ? `${mk.anvils} anvil spin${mk.anvils === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ')}` : ' · that was the last one'}`
+      : '';
 
     const fmt = (n: number) => n.toLocaleString('en-US');
     const pts = (lineBets: number) => Math.floor((lineBets * bet) / 10);
@@ -383,6 +421,12 @@ export class Casino {
         : []),
       ...(locks.length ? [`🔨 ${SYM.AN.short} wild${locks.length > 1 ? 's' : ''}: ${locks.map((a) => `${square(a.cell)} (${a.left - 1 ? `${a.left - 1} left` : 'last spin'})`).join(' · ')}`] : []),
     ].join('\n');
+    const mirageLine = r.base.mirage?.key && r.base.mirage.cells.length
+      ? `🪞 **${SYM.MB.short}!** ${SYM[r.base.mirage.key].short} made ${r.base.mirage.cells.length} illusion${r.base.mirage.cells.length === 1 ? '' : 's'} of itself`
+      : '';
+    const pulledLine = r.base.pulled
+      ? `🎭 **${SYM.PU.short}!** Pulled reel ${r.base.pulled.reel + 1} ${r.base.pulled.dir === 1 ? 'down' : 'up'} a row`
+      : '';
     const fulminationLine = r.base.struck.length
       ? `⚡ **${SYM.FU.short}!** Lightning turned ${r.base.struck.length} square${r.base.struck.length === 1 ? '' : 's'} into ${SYM.W.short}s`
       : '';
@@ -404,10 +448,12 @@ export class Casino {
       : net >= bet * 9 ? { text: `BIG WIN · ${Math.round(payout / bet)}×`, mood: 'win' as const }
       : r.base.twilight.length ? { text: `TWILIGHT'S EDGE · ×${r.base.mult}`, mood: 'free' as const }
       : r.base.struck.length ? { text: 'LIGHTNING ROD', mood: 'free' as const }
+      : r.base.mirage?.cells.length ? { text: 'MIRAGE BLADE', mood: 'free' as const }
+      : r.base.pulled ? { text: 'PUPPETEER', mood: 'free' as const }
       : r.anvils.length ? { text: `STAT ANVIL · ${ANVIL_SPINS} WILD SPINS`, mood: 'free' as const }
       : null;
     // a Blade spin pays nothing, so nothing is drawn as won; boosted spins show the locked squares
-    const shown = r.blade ? { ...r.base, wins: [], scatters: 0, twilight: [], struck: [] } : r.base;
+    const shown = r.blade ? { ...r.base, wins: [], scatters: 0, twilight: [], struck: [], mirage: undefined, pulled: null } : r.base;
     const png = await renderSlots(shown, banner, this.assets, { locked: boost ? BLADE_LOCK : [], blade: r.blade }).catch((e) => {
       this.log(`casino: slots image failed: ${(e as Error).message}`);
       return null;
@@ -418,9 +464,12 @@ export class Casino {
         color: r.blade ? 0xb28dff : jackpot ? 0xf5c542 : r.free.spins ? 0xb28dff : payout > (boost ? 0 : bet) ? 0x3fb950 : payout > 0 ? 0x8b949e : 0xf85149,
         description: [
           `<@${userId}> ${boost ? 'free spin at' : 'bet'} **${fmt(bet)}**: ${headline}`,
+          mkLine,
           bladeLine,
           r.blade ? '' : twilightLine,
           r.blade ? '' : fulminationLine,
+          r.blade ? '' : mirageLine,
+          r.blade ? '' : pulledLine,
           anvilLine,
           r.blade ? '' : lines.length ? `${lines.join('\n')}${more}` : '',
           r.blade ? '' : freeLine,

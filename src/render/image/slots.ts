@@ -61,6 +61,13 @@ export async function renderSlots(
     ctx.textAlign = 'left';
   }
 
+  // Puppeteer: a violet glow behind the reel it pulled
+  if (spin.pulled) {
+    const { x, y } = at(spin.pulled.reel, 0);
+    rounded(ctx, x - 6, y - 6, CELL + 12, ROWS * CELL + (ROWS - 1) * GAP + 12, 16);
+    ctx.fillStyle = '#9b59ff55';
+    ctx.fill();
+  }
   // Twilight's Edge reels: a dusk glow behind the whole (now wild) reel
   for (const reel of spin.twilight) {
     const { x, y } = at(reel, 0);
@@ -96,6 +103,7 @@ export async function renderSlots(
       const hit = won.has(id), sc = scatter.has(id);
       const locked = extra.locked?.some(([r, w]) => r === reel && w === row) ?? false;
       const struck = spin.struck?.some(([r, w]) => r === reel && w === row) ?? false;
+      const illusion = spin.mirage?.cells.some(([r, w]) => r === reel && w === row) ?? false; // Mirage Blade copies
       const blade = extra.blade && k === 'GB';
       const anvil = k === 'SA' || k === 'AN'; // Stat Anvil: just landed, or locked as a wild
       if (SYM[k].prismatic) {
@@ -107,14 +115,14 @@ export async function renderSlots(
         ctx.strokeStyle = g;
         ctx.stroke();
       }
-      if ((anything || extra.blade) && !hit && !sc && !blade && !locked && !struck && !anvil) {
+      if ((anything || extra.blade) && !hit && !sc && !blade && !locked && !struck && !anvil && !illusion) {
         ctx.fillStyle = 'rgba(22,23,26,0.55)';
         rounded(ctx, x, y, CELL, CELL, 12);
         ctx.fill();
       }
       rounded(ctx, x, y, CELL, CELL, 12);
-      ctx.lineWidth = hit || sc || blade || locked || struck || anvil ? 4 : 2;
-      ctx.strokeStyle = blade ? C.purple : sc ? C.purple : hit ? C.gold : struck ? '#4dd0e1' : locked ? '#c0c6d0' : anvil ? '#ff9f43' : '#2c2e35';
+      ctx.lineWidth = hit || sc || blade || locked || struck || anvil || illusion ? 4 : 2;
+      ctx.strokeStyle = blade ? C.purple : sc ? C.purple : hit ? C.gold : struck ? '#4dd0e1' : illusion ? '#ff79c6' : locked ? '#c0c6d0' : anvil ? '#ff9f43' : '#2c2e35';
       ctx.stroke();
     }
   }
