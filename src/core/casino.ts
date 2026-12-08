@@ -5,7 +5,7 @@ import { renderCoin } from '../render/image/coin.ts';
 import { renderRoulette } from '../render/image/roulette.ts';
 import { betCode, betLabel, colorOf, covers, parseRouletteBet, payMult, ROULETTE_RETURN, spinRoulette } from './roulette.ts';
 import { renderSlots } from '../render/image/slots.ts';
-import { FRACTURE_SPINS, FRACTURE_PAY, FRACTURE_ANVIL_SPINS, fractureAnvil, DUAL_MULT, type SpinResult, MIRAGE_COPIES, ANVIL_COPIES, ANVIL_SPINS, BLADE_LOCK, BLADE_SPINS, FULMINATION_STRIKES, evaluate, REELS, ROWS, type Grid, FREE_MULT, FREE_SPINS, JACKPOT_EVERY, TWILIGHT_MULT, JACKPOT_SCATTERS, lineName, MIN_BET, play, POT_SEED, POT_SHARE, RECIPE_PAY, SYM, SYMBOLS } from './slots.ts';
+import { FRACTURE_SPINS, FRACTURE_PAY, FRACTURE_ANVIL_SPINS, fractureAnvil, DUAL_MULT, type SpinResult, MIRAGE_COPIES, ANVIL_BLOCK, ANVIL_PAY, ANVIL_SPINS, BLADE_LOCK, BLADE_SPINS, FULMINATION_STRIKES, evaluate, REELS, ROWS, type Grid, FREE_MULT, FREE_SPINS, JACKPOT_EVERY, TWILIGHT_MULT, JACKPOT_SCATTERS, lineName, MIN_BET, play, POT_SEED, POT_SHARE, RECIPE_PAY, SYM, SYMBOLS } from './slots.ts';
 import { parseAmount, START_POINTS } from './bets.ts';
 import type { LogPoster, Reply } from './service.ts';
 
@@ -217,7 +217,7 @@ export class Casino {
               `🗡️ **${SYM.GB.short}** (1 in 120): no win, then ${BLADE_SPINS} free spins with the middle of reels 3–5 wild`,
               `🌀 **${SYM.RF.short}** (1 in 200): no win, then ${FRACTURE_SPINS} free spins: squares only get rarer, last ${FRACTURE_ANVIL_SPINS} each lock an anvil wild`,
               `⚰️ **${SYM.RT.short}** (1 in 150): middle row wild, pick **Reap** (top) or **Sow** (bottom), wins ×${DUAL_MULT}`,
-              `🔨 **${SYM.AN.short}** (1 in 740): no win, then ${ANVIL_COPIES} anvils stay wild for ${ANVIL_SPINS} spins at that bet`,
+              `🔨 **${SYM.AN.short}** (1 in 740): no win, then a ${ANVIL_BLOCK}×3 block of anvils stays wild for ${ANVIL_SPINS} spins at that bet`,
             ].join('\n').slice(0, 1024),
             inline: false,
           },
@@ -387,7 +387,7 @@ export class Casino {
     if (luck !== 0 && this.rng() < Math.abs(luck)) {
       const again = play(this.rng, { boosted: !!boost, anvils: lockedCells, dual: 'ask', fracture: frac?.grid });
       // a Reaper's Toll still to be picked counts as the average of its two rows
-      const value = (x: typeof r) => x.pay + (x.blade ? 190 : 0) + (x.fractured ? 235 : 0) + (x.dual ? (x.dual.top.pay + x.dual.bottom.pay) / 2 : 0);
+      const value = (x: typeof r) => x.pay + (x.blade ? 190 : 0) + (x.fractured ? 250 : 0) + (x.dual ? (x.dual.top.pay + x.dual.bottom.pay) / 2 : 0);
       if (luck > 0 ? value(again) > value(r) : value(again) < value(r)) r = again;
     }
     // a paid spin feeds the pot; a jackpot takes it and it starts again from the seed
@@ -434,12 +434,19 @@ export class Casino {
     const twilightLine = r.base.twilight.length
       ? `🌗 **${SYM.TE.short}!** Reel${r.base.twilight.length > 1 ? 's' : ''} ${r.base.twilight.map((x) => x + 1).join(' & ')} turned wild, wins ×${r.base.mult}`
       : '';
-    const square = ([reel, row]: [number, number]) => `reel ${reel + 1} ${['top', 'middle', 'bottom'][row]}`;
+    const reelSpan = (cells: [number, number][]) => {
+      const reels = [...new Set(cells.map(([x]) => x + 1))].sort((a, b) => a - b);
+      return reels.length === 1 ? `reel ${reels[0]}` : reels.every((x, k) => k === 0 || x === reels[k - 1]! + 1) ? `reels ${reels[0]}–${reels[reels.length - 1]}` : `reels ${reels.join(', ')}`;
+    };
     const anvilLine = [
       ...(r.anvils.length
-        ? [`🔨 **${SYM.AN.short}!** ${r.anvils.length + r.anvilSpawned.length} anvils lock on ${[...r.anvils, ...r.anvilSpawned].map(square).join(', ').replace(/, ([^,]*)$/, ' and $1')} as wilds for your next **${ANVIL_SPINS} spins** at ${fmt(bet)}`]
+        ? [`🔨 **${SYM.AN.short}!** ${r.anvils.length + r.anvilSpawned.length} anvils lock on ${reelSpan([...r.anvils, ...r.anvilSpawned])} as wilds for your next **${ANVIL_SPINS} spins** at ${fmt(bet)} (wins ×${ANVIL_PAY})`]
         : []),
-      ...(locks.length ? [`🔨 ${SYM.AN.short} wild${locks.length > 1 ? 's' : ''}: ${locks.map((a) => `${square(a.cell)} (${a.left - 1 ? `${a.left - 1} left` : 'last spin'})`).join(' · ')}`] : []),
+      // locked anvils, grouped by spins left: "9 Stat Anvil wilds on reels 2–4 (3 left)"
+      ...(locks.length ? [`🔨 ${[...new Set(locks.map((a) => a.left))].sort((x, y) => y - x).map((left) => {
+        const g = locks.filter((a) => a.left === left);
+        return `${g.length} ${SYM.AN.short} wild${g.length > 1 ? 's' : ''} on ${reelSpan(g.map((a) => a.cell))} (${left - 1 ? `${left - 1} left` : 'last spin'})`;
+      }).join(' · ')} · wins ×${frac ? FRACTURE_PAY : ANVIL_PAY}`] : []),
     ].join('\n');
     const mirageLine = r.base.mirage?.key && r.base.mirage.cells.length
       ? `🪞 **${SYM.MB.short}!** ${SYM[r.base.mirage.key].short} made ${r.base.mirage.cells.length} illusion${r.base.mirage.cells.length === 1 ? '' : 's'} of itself`
