@@ -514,6 +514,36 @@ export function createPrefixHandler(
           });
           return;
         }
+        case 'event': {
+          // $admin event · $admin event on [30m|2h|3d] (default 24h) · $admin event off
+          const casino = service.casino;
+          const word = (rest[0] ?? '').toLowerCase();
+          const what = 'Slots: Reality Fracture and Reaper\'s Toll ×3 as common, Stat Anvils ×2, Dragonheart / Hemomancer\'s Helm / Overlord\'s Bloodmail become Golden Spatulas. Slots pay back about **209%** while it\'s on (normal ~90%).';
+          if (word === 'off' || word === 'stop' || word === 'end') {
+            casino.setSlotsEvent(null);
+            await send({ title: '🎉 Spatula Event', description: 'The event is over. Slots are back to normal.', color: COLORS.win });
+            return;
+          }
+          if (word === 'on' || word === 'start' || /^\d/.test(word)) {
+            const d = /^(\d+(?:\.\d+)?)(m|min|h|d)?$/.exec(word === 'on' || word === 'start' ? (rest[1] ?? '24h').toLowerCase() : word);
+            const ms = d ? Number(d[1]) * ({ m: 60_000, min: 60_000, h: 3_600_000, d: 86_400_000 }[d[2] ?? 'h'] ?? 3_600_000) : NaN;
+            if (!(ms > 0 && ms <= 30 * 86_400_000)) {
+              await send({ title: '🎉 Spatula Event', description: `\`${prefix}admin event on [30m|2h|3d]\` (default 24h, max 30d) · \`${prefix}admin event off\``, color: COLORS.loss });
+              return;
+            }
+            casino.setSlotsEvent(ms);
+            const until = Math.floor(casino.slotsEvent()!.until / 1000);
+            await send({ title: '🎉 Spatula Event is on', description: `Ends <t:${until}:f> (<t:${until}:R>).\n${what}`, color: COLORS.win });
+            return;
+          }
+          const ev = casino.slotsEvent();
+          await send({
+            title: '🎉 Spatula Event',
+            description: `${ev ? `**On**, ends <t:${Math.floor(ev.until / 1000)}:R>.` : '**Off.**'}\n${what}\n\n\`${prefix}admin event on [30m|2h|3d]\` (default 24h) · \`${prefix}admin event off\``,
+            color: COLORS.info,
+          });
+          return;
+        }
         case 'casino': {
           const sub = (rest[0] ?? 'help').toLowerCase();
           if (sub === 'clear' || sub === 'reset' || sub === 'wipe') {
@@ -622,6 +652,7 @@ export function createPrefixHandler(
               `\`${prefix}admin globalladder [solo|flex|5s] [page]\` every known account by current rank`,
               `\`${prefix}admin list [page]\` all known accounts`,
               `\`${prefix}admin luck [@user <multiplier>]\` casino luck for chosen players (1 = normal)`,
+              `\`${prefix}admin event [on 24h|off]\` the limited-time slots Spatula Event`,
               `\`${prefix}admin links [page]\` Discord → Riot links (10 per page)`,
               `\`${prefix}admin globallb [daily|weekly] [solo|flex|5s]\` leaderboard of every account`,
               `\`${prefix}admin remove <Name#TAG> [confirm]\` delete an account's games and links`,

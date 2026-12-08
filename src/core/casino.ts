@@ -5,7 +5,7 @@ import { renderCoin } from '../render/image/coin.ts';
 import { renderRoulette } from '../render/image/roulette.ts';
 import { betCode, betLabel, colorOf, covers, parseRouletteBet, payMult, ROULETTE_RETURN, spinRoulette } from './roulette.ts';
 import { renderSlots } from '../render/image/slots.ts';
-import { FRACTURE_SPINS, FRACTURE_PAY, FRACTURE_ANVIL_SPINS, fractureAnvil, DUAL_MULT, type SpinResult, MIRAGE_COPIES, ANVIL_BLOCK, ANVIL_PAY, ANVIL_SPINS, BLADE_LOCK, BLADE_SPINS, FULMINATION_STRIKES, evaluate, REELS, ROWS, type Grid, FREE_MULT, FREE_SPINS, JACKPOT_EVERY, TWILIGHT_MULT, JACKPOT_SCATTERS, lineName, MIN_BET, play, POT_SEED, POT_SHARE, RECIPE_PAY, SYM, SYMBOLS } from './slots.ts';
+import { FRACTURE_SPINS, FRACTURE_PAY, FRACTURE_ANVIL_SPINS, fractureAnvil, DUAL_MULT, type SpinResult, MIRAGE_COPIES, EVENT_BOOST, EVENT_GONE, ANVIL_BLOCK, ANVIL_PAY, ANVIL_SPINS, BLADE_LOCK, BLADE_SPINS, FULMINATION_STRIKES, evaluate, REELS, ROWS, type Grid, FREE_MULT, FREE_SPINS, JACKPOT_EVERY, TWILIGHT_MULT, JACKPOT_SCATTERS, lineName, MIN_BET, play, POT_SEED, POT_SHARE, RECIPE_PAY, SYM, SYMBOLS } from './slots.ts';
 import { parseAmount, START_POINTS } from './bets.ts';
 import type { LogPoster, Reply } from './service.ts';
 
@@ -145,6 +145,7 @@ export class Casino {
   /** $casino: the lobby with the game buttons; the server's biggest slots win is its picture. */
   async lobby(userId: string, prefix = '$', guildId: string | null = null): Promise<Reply> {
     const fmt = (n: number) => n.toLocaleString('en-US');
+    const event = this.slotsEvent();
     const st = this.repo.casinoStats(userId);
     const top = guildId ? this.repo.casinoTopWin(guildId) : undefined;
     let record: { png: Buffer; line: string } | null = null;
@@ -183,6 +184,11 @@ export class Casino {
             value: `A European wheel, 0–36. Bet on a **number** (36×), a **dozen** \`1st\` \`2nd\` \`3rd\` or a **column** \`col1\`–\`col3\` (3×), or **red**/**black**, **odd**/**even**, **low** (1–18)/**high** (19–36) (2×). 0 only pays a bet on 0. \`${prefix}roulette 500 red\``,
             inline: false,
           },
+          ...(event ? [{
+            name: `🎉 Spatula Event · ends <t:${Math.floor(event.until / 1000)}:R>`,
+            value: `For a limited time in slots: ${EVENT_GONE.map((k) => SYM[k].short).join(', ').replace(/, ([^,]*)$/, ' and $1')} are all **${SYM.GS.short}s** now · **${SYM.RF.short}** and **${SYM.RT.short}** come up ${EVENT_BOOST.RF}× as often, **${SYM.AN.short}s** ${EVENT_BOOST.AN}×.`,
+            inline: false,
+          }] : []),
           {
             name: '🃏 Blackjack',
             value: `Beat the dealer without going over 21. **Hit**, **Stand**, **Double** (one more card, twice the bet) or **Split** a pair into two hands (once; split aces get one card each). Blackjack pays **3:2**, a win **2×**, a tie gets your bet back. The dealer stands on soft 17.\n🩸 **Dark Seal**: every win is a stack, **one loss takes them all**. Each stack adds 10% to your winnings, up to ${SEAL_MAX} (×2). You have **${this.seal(userId)}**.`,
@@ -203,7 +209,7 @@ export class Casino {
           {
             // 26 items don't fit with all three amounts: the 5-in-a-row prize, rarest first
             name: '💰 Paytable · 5 in a row (× bet)',
-            value: SYMBOLS.filter((x) => x.pays).reverse().map((x) => `${x.prismatic ? '🌈' : ''}${x.short} **${x.pays![2] / 10}**`).join(' · ').slice(0, 1024),
+            value: SYMBOLS.filter((x) => x.pays && !(event && EVENT_GONE.includes(x.key))).reverse().map((x) => `${x.prismatic ? '🌈' : ''}${x.short} **${x.pays![2] / 10}**`).join(' · ').slice(0, 1024),
             inline: false,
           },
           {
@@ -380,12 +386,13 @@ export class Casino {
       if (cell) fracAnvils.push(cell);
     }
     const lockedCells = [...locks.map((a) => a.cell), ...fracAnvils];
-    let r = play(this.rng, { boosted: !!boost, anvils: lockedCells, dual: 'ask', fracture: frac?.grid });
+    const ev = this.slotsEvent();
+    let r = play(this.rng, { boosted: !!boost, anvils: lockedCells, dual: 'ask', fracture: frac?.grid, event: !!ev });
     // admin luck: sometimes the spin is played twice; the better (lucky) or worse (unlucky) one is kept
     // (a Gambler's Blade counts as ~19× the bet)
     const luck = this.luckOf(userId, 'slots');
     if (luck !== 0 && this.rng() < Math.abs(luck)) {
-      const again = play(this.rng, { boosted: !!boost, anvils: lockedCells, dual: 'ask', fracture: frac?.grid });
+      const again = play(this.rng, { boosted: !!boost, anvils: lockedCells, dual: 'ask', fracture: frac?.grid, event: !!ev });
       // a Reaper's Toll still to be picked counts as the average of its two rows
       const value = (x: typeof r) => x.pay + (x.blade ? 190 : 0) + (x.fractured ? 250 : 0) + (x.dual ? (x.dual.top.pay + x.dual.bottom.pay) / 2 : 0);
       if (luck > 0 ? value(again) > value(r) : value(again) < value(r)) r = again;
@@ -496,6 +503,7 @@ export class Casino {
         color: r.blade ? 0xb28dff : jackpot ? 0xf5c542 : r.free.spins ? 0xb28dff : payout > (freeSpin ? 0 : bet) ? 0x3fb950 : payout > 0 ? 0x8b949e : 0xf85149,
         description: [
           `<@${userId}> ${freeSpin ? 'free spin at' : 'bet'} **${fmt(bet)}**: ${headline}`,
+          ev ? `🎉 **Spatula Event** · ends <t:${Math.floor(ev.until / 1000)}:R>` : '',
           bladeLine,
           fractureLine,
           r.blade || r.fractured ? '' : twilightLine,
@@ -614,6 +622,19 @@ export class Casino {
     } catch {
       return {};
     }
+  }
+  /** The Spatula Event, while it's on (kv `slots_event` = { until }), else null. */
+  slotsEvent(): { until: number } | null {
+    try {
+      const e = JSON.parse(this.repo.getKv('slots_event') ?? 'null') as { until?: number } | null;
+      return e && typeof e.until === 'number' && e.until > this.now() ? { until: e.until } : null;
+    } catch {
+      return null;
+    }
+  }
+  /** Start the Spatula Event for `ms` from now, or end it (null). */
+  setSlotsEvent(ms: number | null): void {
+    this.repo.setKv('slots_event', JSON.stringify(ms && ms > 0 ? { until: this.now() + ms } : null));
   }
   /** A user's multiplier (1 when unset). */
   luckMultiplier(userId: string): number {
