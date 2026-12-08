@@ -104,6 +104,22 @@ export const SYMBOLS: SlotSymbol[] = [
 ];
 export const SYM = Object.fromEntries(SYMBOLS.map((s) => [s.key, s])) as Record<SymKey, SlotSymbol>;
 
+/**
+ * Spatula Event (limited time, switched on by the owner with `$admin event`): Reality Fracture and
+ * Reaper's Toll come up EVENT_BOOST× as often and Stat Anvils 2×; Dragonheart, Hemomancer's Helm and
+ * Overlord's Bloodmail are gone, their share of the reels goes to The Golden Spatula (so the only rare
+ * paying items are the Spatula and Demon King's Crown).
+ */
+export const EVENT_BOOST: Partial<Record<SymKey, number>> = { RF: 3, RT: 3, AN: 2 };
+export const EVENT_GONE: SymKey[] = ['DH', 'HH', 'OB'];
+/** A symbol's weight on the reels, with or without the event. */
+export function weightOf(s: SlotSymbol, event = false): number {
+  if (!event) return s.weight;
+  if (EVENT_GONE.includes(s.key)) return 0;
+  if (s.key === 'GS') return s.weight + EVENT_GONE.reduce((n, k) => n + SYM[k].weight, 0);
+  return s.weight * (EVENT_BOOST[s.key] ?? 1);
+}
+
 export const REELS = 5, ROWS = 3, LINE_COUNT = 10;
 /** Paylines: the row on each reel (0 top, 1 middle, 2 bottom). */
 export const LINES: number[][] = [
@@ -160,6 +176,8 @@ export const BLADE_LOCK: [number, number][] = [[2, 1], [3, 1], [4, 1]]; // middl
  */
 export function drawGrid(rng: () => number, opts: {
   blade?: boolean; locked?: boolean; anvils?: [number, number][]; anvil?: boolean; force?: 'AN' | 'GB';
+  /** the Spatula Event is on (weightOf) */
+  event?: boolean;
   /** Reality Fracture spins: last spin's grid; squares only change to rarer items */
   fracture?: Grid;
   /** filled with the grid before the locked squares go on top (what a fracture carries over), and the squares that got rarer */
@@ -170,7 +188,7 @@ export function drawGrid(rng: () => number, opts: {
   const banned = new Set<SymKey>(opts.fracture ? FRACTURE_BANNED : []);
   if (opts.blade === false || opts.fracture) banned.add('RF'); // no Reality Fracture in free / Blade / fracture spins
   const grid = Array.from({ length: REELS }, (_, reel) => {
-    const pool = SYMBOLS.filter((s) => s.weight > 0 && !banned.has(s.key) && ((s.key !== 'W' && s.key !== 'TE') || wildReel(reel)));
+    const pool = SYMBOLS.map((s) => ({ ...s, weight: weightOf(s, opts.event) })).filter((s) => s.weight > 0 && !banned.has(s.key) && ((s.key !== 'W' && s.key !== 'TE') || wildReel(reel)));
     const pick = (p: SlotSymbol[]): SymKey => {
       const total = p.reduce((n, s) => n + s.weight, 0);
       let x = rng() * total;
@@ -439,13 +457,14 @@ export interface PlayResult {
 }
 
 /** A paid spin and any free spins it triggers. */
-export function play(rng: () => number, opts: { boosted?: boolean; anvils?: [number, number][]; force?: 'AN' | 'GB'; dual?: 'ask' | 'random'; /** a Reality Fracture spin: last spin's grid */ fracture?: Grid } = {}): PlayResult {
+export function play(rng: () => number, opts: { boosted?: boolean; anvils?: [number, number][]; force?: 'AN' | 'GB'; dual?: 'ask' | 'random'; /** a Reality Fracture spin: last spin's grid */ fracture?: Grid; /** the Spatula Event is on */ event?: boolean } = {}): PlayResult {
   const out: { raw?: Grid; upgraded?: [number, number][] } = {};
   const drawn = drawGrid(rng, {
     ...(opts.boosted ? { blade: false, locked: true } : {}),
     anvils: opts.anvils,
     force: (opts.boosted || opts.fracture) && opts.force === 'GB' ? undefined : opts.force,
     fracture: opts.fracture,
+    event: opts.event,
     out,
   });
   const fracture = out.raw ? { grid: out.raw, upgraded: out.upgraded ?? [] } : undefined;
@@ -496,7 +515,7 @@ export function play(rng: () => number, opts: { boosted?: boolean; anvils?: [num
   while (left > 0 && free.spins < FREE_MAX) {
     left--;
     free.spins++;
-    const g = drawGrid(rng, { blade: false, anvil: false });
+    const g = drawGrid(rng, { blade: false, anvil: false, event: opts.event });
     const mg = mirage(g, rng);
     const pl = puppeteer(g);
     const st = fulminate(g, rng);
