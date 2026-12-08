@@ -167,10 +167,6 @@ export class Casino {
           `You have **${fmt(this.balance(userId))}** points (the same points as bets).`,
           st.games ? `Casino so far: ${st.games} game${st.games === 1 ? '' : 's'} · **${st.net >= 0 ? '+' : ''}${fmt(st.net)}** net${st.best > 0 ? ` · best +${fmt(st.best)}` : ''}` : '',
           'Pick a game, then your bet. Everyone in the channel sees how it goes.',
-          (() => {
-            const mk = this.multikillRewards(userId);
-            return mk.blades || mk.anvils ? `🔥 Multikill rewards waiting on your next spins: ${[mk.blades ? `**${mk.blades}** ${SYM.GB.short}` : '', mk.anvils ? `**${mk.anvils}** guaranteed ${SYM.AN.short} spin${mk.anvils === 1 ? '' : 's'}` : ''].filter(Boolean).join(' + ')}` : '';
-          })(),
           record?.line ?? '',
         ].filter(Boolean).join('\n'),
         ...(record ? { image: { url: 'attachment://record.png' } } : {}),
@@ -215,7 +211,6 @@ export class Casino {
               `🌀 **${SYM.RF.short}** (1 in 200): no win, then ${FRACTURE_SPINS} free spins: squares only get rarer, last ${FRACTURE_ANVIL_SPINS} each lock an anvil wild`,
               `⚰️ **${SYM.RT.short}** (1 in 150): middle row wild, pick **Reap** (top) or **Sow** (bottom), wins ×${DUAL_MULT}`,
               `🔨 **${SYM.AN.short}** (1 in 740): no win, then ${ANVIL_COPIES} anvils stay wild for ${ANVIL_SPINS} spins at that bet`,
-              `🔥 **Multikills** in ranked: triple 3 / quadra 5 guaranteed-anvil spins, penta a ${SYM.GB.short} + 10`,
             ].join('\n').slice(0, 1024),
             inline: false,
           },
@@ -353,36 +348,12 @@ export class Casino {
    * Otherwise it takes the bet, feeds the pot, pays out; a Blade landing pays nothing and sets up
    * the boosted spins. Renders the grid.
    */
-  /** Multikill rewards waiting for this player's next spins (from real ranked games). */
-  multikillRewards(userId: string): { anvils: number; blades: number } {
-    try {
-      const v = JSON.parse(this.repo.getKv(`multikill:${userId}`) ?? 'null') as { anvils?: number; blades?: number } | null;
-      return { anvils: Math.max(0, v?.anvils ?? 0), blades: Math.max(0, v?.blades ?? 0) };
-    } catch {
-      return { anvils: 0, blades: 0 };
-    }
-  }
-  /**
-   * A linked player got a multikill in a real game: triple = 3 spins with a guaranteed Stat Anvil,
-   * quadra = 5, penta = a guaranteed Gambler's Blade and 10 anvil spins. Rewards stack.
-   */
-  grantMultikill(userId: string, kills: 3 | 4 | 5): void {
-    const r = this.multikillRewards(userId);
-    if (kills === 3) r.anvils += 3;
-    else if (kills === 4) r.anvils += 5;
-    else { r.blades += 1; r.anvils += 10; }
-    this.repo.setKv(`multikill:${userId}`, JSON.stringify(r));
-  }
-
   async spin(guildId: string | null, channelId: string | null, userId: string, amountInput: string): Promise<Reply> {
     this.checkChannel(guildId, channelId);
     // Reality Fracture spins come first (free, the grid carries over), then Gambler's Blade spins
     const frac = this.fracture(userId);
     const boost = frac ? null : this.blade(userId);
     const freeSpin = !!frac || !!boost;
-    // multikill rewards: a waiting Blade first (not during Blade / fracture spins), then guaranteed anvils
-    const mk = this.multikillRewards(userId);
-    const force: 'AN' | 'GB' | undefined = mk.blades > 0 && !freeSpin ? 'GB' : mk.anvils > 0 ? 'AN' : undefined;
     const locks = this.anvils(userId);
     // Stat Anvils lock the bet they landed on (like the Blade), so it can't be raised mid-run
     const anvilBet = locks.find((a) => a.bet && a.bet > 0)?.bet;
@@ -395,12 +366,12 @@ export class Casino {
       if (cell) fracAnvils.push(cell);
     }
     const lockedCells = [...locks.map((a) => a.cell), ...fracAnvils];
-    let r = play(this.rng, { boosted: !!boost, anvils: lockedCells, force, dual: 'ask', fracture: frac?.grid });
+    let r = play(this.rng, { boosted: !!boost, anvils: lockedCells, dual: 'ask', fracture: frac?.grid });
     // admin luck: sometimes the spin is played twice; the better (lucky) or worse (unlucky) one is kept
     // (a Gambler's Blade counts as ~19× the bet)
     const luck = this.luckOf(userId, 'slots');
     if (luck !== 0 && this.rng() < Math.abs(luck)) {
-      const again = play(this.rng, { boosted: !!boost, anvils: lockedCells, force, dual: 'ask', fracture: frac?.grid });
+      const again = play(this.rng, { boosted: !!boost, anvils: lockedCells, dual: 'ask', fracture: frac?.grid });
       // a Reaper's Toll still to be picked counts as the average of its two rows
       const value = (x: typeof r) => x.pay + (x.blade ? 190 : 0) + (x.fractured ? 235 : 0) + (x.dual ? (x.dual.top.pay + x.dual.bottom.pay) / 2 : 0);
       if (luck > 0 ? value(again) > value(r) : value(again) < value(r)) r = again;
@@ -431,13 +402,6 @@ export class Casino {
       ...[...r.anvils, ...r.anvilSpawned].map((cell) => ({ cell, left: ANVIL_SPINS, bet })),
     ];
     if (locks.length || r.anvils.length) this.repo.setKv(`anvil:${userId}`, JSON.stringify(anvilsNext));
-    // a multikill reward was used on this spin
-    if (force === 'GB') mk.blades--;
-    else if (force === 'AN') mk.anvils--;
-    if (force) this.repo.setKv(`multikill:${userId}`, JSON.stringify(mk));
-    const mkLine = force
-      ? `🔥 **Multikill reward:** guaranteed ${force === 'GB' ? SYM.GB.short : SYM.AN.short}${mk.blades || mk.anvils ? ` · still waiting: ${[mk.blades ? `${mk.blades} ${SYM.GB.short}` : '', mk.anvils ? `${mk.anvils} anvil spin${mk.anvils === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ')}` : ' · that was the last one'}`
-      : '';
 
     const fmt = (n: number) => n.toLocaleString('en-US');
     const pts = (lineBets: number) => Math.floor((lineBets * bet) / 10);
@@ -511,7 +475,6 @@ export class Casino {
         color: r.blade ? 0xb28dff : jackpot ? 0xf5c542 : r.free.spins ? 0xb28dff : payout > (freeSpin ? 0 : bet) ? 0x3fb950 : payout > 0 ? 0x8b949e : 0xf85149,
         description: [
           `<@${userId}> ${freeSpin ? 'free spin at' : 'bet'} **${fmt(bet)}**: ${headline}`,
-          mkLine,
           bladeLine,
           fractureLine,
           r.blade || r.fractured ? '' : twilightLine,
