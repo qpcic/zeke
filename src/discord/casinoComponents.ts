@@ -44,6 +44,34 @@ export function coinflipModal(balance: number) {
   };
 }
 
+/** The roulette bet box: amount and what to bet on. `customId` mrl = new message, mrc = change bet on the same one. */
+export function rouletteModal(balance: number, opts: { customId?: string; value?: number; bet?: string } = {}) {
+  return {
+    title: '🎡 Roulette',
+    custom_id: opts.customId ?? `${CASINO_PREFIX}mrl`,
+    components: [
+      {
+        type: 1,
+        components: [{
+          type: 4, custom_id: 'amount', style: 1, required: true, max_length: 12,
+          label: `Bet (you have ${balance.toLocaleString('en-US')})`.slice(0, 45),
+          placeholder: '100, 50k, 2.5m, half or all',
+          value: String(opts.value ?? Math.min(100, Math.max(1, balance))),
+        }],
+      },
+      {
+        type: 1,
+        components: [{
+          type: 4, custom_id: 'bet', style: 1, required: true, max_length: 10,
+          label: 'On: 0–36, red, black, odd, even, low, high…',
+          placeholder: 'red · 17 · odd · high · 2nd · col3',
+          value: opts.bet ?? 'red',
+        }],
+      },
+    ],
+  };
+}
+
 export async function onCasinoComponent(service: Service, i: ButtonInteraction | ModalSubmitInteraction, log: (m: string) => void, cmdLog?: CommandLogger) {
   const parts = i.customId.slice(CASINO_PREFIX.length).split(':');
   const casino = service.casino;
@@ -69,6 +97,18 @@ export async function onCasinoComponent(service: Service, i: ButtonInteraction |
         const r = await casino.coinflipSolo(i.guildId, i.channelId, i.user.id, amount, side);
         await i.editReply({ ...payload(r), allowedMentions: { parse: [] } });
         audit(`coinflip ${amount} ${side}`);
+      } else if (kind === 'mrl') {
+        const bet = i.fields.getTextInputValue('bet');
+        await i.deferReply();
+        const r = await casino.roulette(i.guildId, i.channelId, i.user.id, amount, bet);
+        await i.editReply({ ...payload(r), allowedMentions: { parse: [] } });
+        audit(`roulette ${amount} ${bet}`);
+      } else if (kind === 'mrc' && i.isFromMessage()) {
+        // "Change bet" on a roulette result: spin with the new amount / bet on the same message
+        const bet = i.fields.getTextInputValue('bet');
+        await i.deferUpdate();
+        await i.editReply(editPayload(await casino.roulette(i.guildId, i.channelId, i.user.id, amount, bet)));
+        audit(`roulette change ${amount} ${bet}`);
       } else if (kind === 'msu' && i.isFromMessage()) {
         // "Change bet" on a slots result: spin at the new amount on the same message
         await i.deferUpdate();
@@ -89,6 +129,25 @@ export async function onCasinoComponent(service: Service, i: ButtonInteraction |
     }
     if (kind === 'cf') {
       await i.showModal(coinflipModal(casino.balance(i.user.id)));
+      return;
+    }
+    if (kind === 'rl') {
+      await i.showModal(rouletteModal(casino.balance(i.user.id)));
+      return;
+    }
+    if (kind === 'rla') {
+      // roulette again (same or red / black) at the same amount, on the same message; only that player
+      if (a !== i.user.id) throw new CasinoError('Spin your own with `$roulette` or the casino panel.');
+      const bet = parts[3] ?? 'red';
+      await i.deferUpdate();
+      await i.editReply(editPayload(await casino.roulette(i.guildId, i.channelId, i.user.id, b!, bet)));
+      audit(`roulette again ${b} ${bet}`);
+      return;
+    }
+    if (kind === 'rlc') {
+      if (a !== i.user.id) throw new CasinoError('Spin your own with `$roulette` or the casino panel.');
+      const balance = casino.balance(i.user.id);
+      await i.showModal(rouletteModal(balance, { customId: `${CASINO_PREFIX}mrc`, value: Number(b) > 0 ? Math.max(1, Math.min(Number(b), balance)) : undefined, bet: parts[3] }));
       return;
     }
     if (kind === 'cfh' || kind === 'cft') {
@@ -155,7 +214,7 @@ export async function onCasinoComponent(service: Service, i: ButtonInteraction |
     audit(i.customId, false, (e as Error).message);
     const r = { content: msg, flags: MessageFlags.Ephemeral } as const;
     // a new game (bet box) answered with "thinking…" first: take that placeholder down again
-    if (i.isModalSubmit() && i.deferred && (parts[0] === 'mbj' || parts[0] === 'msl' || parts[0] === 'mcf')) await i.deleteReply().catch(() => {});
+    if (i.isModalSubmit() && i.deferred && (parts[0] === 'mbj' || parts[0] === 'msl' || parts[0] === 'mcf' || parts[0] === 'mrl')) await i.deleteReply().catch(() => {});
     if (i.replied || i.deferred) await i.followUp(r).catch(() => {});
     else await i.reply(r).catch(() => {});
   }

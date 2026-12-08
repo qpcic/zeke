@@ -68,7 +68,8 @@ function toRequest(i: ChatInputCommandInteraction): CommandRequest {
     callerId: i.user.id,
     targetUserId: o.getUser('user')?.id,
     targetIsBot: o.getUser('user')?.bot ?? false,
-    amount: i.commandName === 'pay' || i.commandName === 'coinflip' ? o.getString('amount') ?? undefined : undefined,
+    amount: i.commandName === 'pay' || i.commandName === 'coinflip' || i.commandName === 'roulette' ? o.getString('amount') ?? undefined : undefined,
+    rouletteBet: i.commandName === 'roulette' ? o.getString('bet') ?? undefined : undefined,
     ...(i.commandName === 'coinflip' ? {
       targetUserId: o.getUser('player')?.id,
       targetIsBot: o.getUser('player')?.bot ?? false,
