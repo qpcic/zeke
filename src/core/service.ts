@@ -2242,19 +2242,6 @@ export class Service {
           this.repo.rewardGame(g.match.metadata.matchId, u, points, START_POINTS, this.now());
         }
       }
-      // multikills give slots rewards to the linked Discord users (once per game per user)
-      if (!g.remake) {
-        const me = g.match.info.participants.find((p) => p.puuid === g.player.puuid);
-        const kills = me ? (me.pentaKills > 0 ? 5 : me.quadraKills > 0 ? 4 : me.tripleKills > 0 ? 3 : 0) : 0;
-        if (kills) {
-          for (const u of this.repo.usersLinkedTo(g.player.puuid)) {
-            const key = `multikill_paid:${g.match.metadata.matchId}:${u}`;
-            if (this.repo.getKv(key)) continue;
-            this.repo.setKv(key, '1');
-            this.casino.grantMultikill(u, kills as 3 | 4 | 5);
-          }
-        }
-      }
       const guilds = this.repo.guildsTracking(g.player.puuid);
       // Linked-only players have no guild; still surface them to the sink under a pseudo-guild.
       if (!guilds.length) guilds.push({ guild_id: 'linked', log_channel_id: null, timezone: this.defaultTz, created_at: 0, recap_channel_id: null, recap_posted_to: 0 });
