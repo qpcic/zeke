@@ -1,5 +1,6 @@
 import { amountValue } from '../core/bets.ts';
 import { luckFor } from '../core/casino.ts';
+import { parseRouletteBet, rouletteReturn, ROULETTE_RETURN } from '../core/roulette.ts';
 import { cleanRiotText } from '../riot/riotId.ts';
 import { AttachmentBuilder, PermissionFlagsBits, type Message } from 'discord.js';
 import { UserError, type Reply, type Service } from '../core/service.ts';
@@ -39,6 +40,7 @@ const ALIASES: Record<string, CommandName> = {
   points: 'points', pts: 'points', bal: 'points', balance: 'points', wallet: 'points',
   lotto: 'lotto', lottery: 'lotto', lottos: 'lotto',
   coinflip: 'coinflip', cf: 'coinflip', flip: 'coinflip', coin: 'coinflip',
+  roulette: 'roulette', rl: 'roulette', rou: 'roulette', wheel: 'roulette', spinwheel: 'roulette',
   casino: 'casino', gamble: 'casino', blackjack: 'casino', bj: 'casino', slots: 'casino', slot: 'casino',
   pay: 'pay', send: 'pay', tip: 'pay', transfer: 'pay',
   bethistory: 'bethistory', bh: 'bethistory', mybets: 'bethistory', betlog: 'bethistory',
@@ -140,6 +142,14 @@ export function parsePrefix(
       else if (/^(open|anyone|everyone)$/i.test(w)) req.coinOpen = true;
       else if (!req.amount) req.amount = w; // "500", "50k", "2.5m", "all", "half"
     }
+    return req;
+  }
+
+  // "$roulette 500 red", "$roulette red 500", "$roulette 1k 17" (the first word is the amount unless it's a bet word)
+  if (name === 'roulette') {
+    const [x, y] = words;
+    if (x && y && parseRouletteBet(x) && !/^\d/.test(x)) { req.rouletteBet = x; req.amount = y; }
+    else { req.amount = x; req.rouletteBet = words.slice(1).join(''); }
     return req;
   }
 
@@ -376,7 +386,8 @@ export function createPrefixHandler(
           const pct = (v: number) => `${Math.round(v * 100)}%`;
           const effect = (m: number) => {
             const bj = luckFor('bj', m), sl = luckFor('slots', m);
-            return `blackjack ~${pct(bj.ret)}${bj.clamped ? ' (max)' : ''} · slots ~${pct(sl.ret)}${sl.clamped ? ' (max)' : ''}`;
+            const rl = rouletteReturn({ kind: 'red' }, ROULETTE_RETURN * m);
+            return `blackjack ~${pct(bj.ret)}${bj.clamped ? ' (max)' : ''} · slots ~${pct(sl.ret)}${sl.clamped ? ' (max)' : ''} · roulette ~${pct(rl)} on red`;
           };
           const usage = `\`${prefix}admin luck @user <multiplier>\`: 1 = normal, 1.2 = ~20% more back, 0.8 = ~20% less. \`1\` or \`off\` resets.`;
           if (!id) {

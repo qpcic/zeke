@@ -2,6 +2,8 @@ import type { AssetSource } from '../assets/ddragon.ts';
 import type { CasinoRow, Repo } from '../db/repo.ts';
 import { renderBlackjack } from '../render/image/blackjack.ts';
 import { renderCoin } from '../render/image/coin.ts';
+import { renderRoulette } from '../render/image/roulette.ts';
+import { betCode, betLabel, colorOf, covers, parseRouletteBet, payMult, ROULETTE_RETURN, spinRoulette } from './roulette.ts';
 import { renderSlots } from '../render/image/slots.ts';
 import { FRACTURE_SPINS, FRACTURE_PAY, FRACTURE_ANVIL_SPINS, fractureAnvil, DUAL_MULT, type SpinResult, MIRAGE_COPIES, ANVIL_COPIES, ANVIL_SPINS, BLADE_LOCK, BLADE_SPINS, FULMINATION_STRIKES, evaluate, REELS, ROWS, type Grid, FREE_MULT, FREE_SPINS, JACKPOT_EVERY, TWILIGHT_MULT, JACKPOT_SCATTERS, lineName, MIN_BET, play, POT_SEED, POT_SHARE, RECIPE_PAY, SYM, SYMBOLS } from './slots.ts';
 import { parseAmount, START_POINTS } from './bets.ts';
@@ -177,6 +179,11 @@ export class Casino {
             inline: false,
           },
           {
+            name: '🎡 Roulette',
+            value: `A European wheel, 0–36. Bet on a **number** (36×), a **dozen** \`1st\` \`2nd\` \`3rd\` or a **column** \`col1\`–\`col3\` (3×), or **red**/**black**, **odd**/**even**, **low** (1–18)/**high** (19–36) (2×). 0 only pays a bet on 0. \`${prefix}roulette 500 red\``,
+            inline: false,
+          },
+          {
             name: '🃏 Blackjack',
             value: `Beat the dealer without going over 21. **Hit**, **Stand**, **Double** (one more card, twice the bet) or **Split** a pair into two hands (once; split aces get one card each). Blackjack pays **3:2**, a win **2×**, a tie gets your bet back. The dealer stands on soft 17.\n🩸 **Dark Seal**: every win is a stack, **one loss takes them all**. Each stack adds 10% to your winnings, up to ${SEAL_MAX} (×2). You have **${this.seal(userId)}**.`,
             inline: false,
@@ -223,8 +230,13 @@ export class Casino {
         components: [
           { type: 2, style: 1, label: '🃏 Blackjack', custom_id: `${CASINO_PREFIX}bj` },
           { type: 2, style: 3, label: '🎰 Slots', custom_id: `${CASINO_PREFIX}sl` },
-          { type: 2, style: 2, label: '💰 Balance', custom_id: `${CASINO_PREFIX}bal` },
+          { type: 2, style: 1, label: '🎡 Roulette', custom_id: `${CASINO_PREFIX}rl` },
           { type: 2, style: 2, label: '🪙 Coinflip', custom_id: `${CASINO_PREFIX}cf` },
+        ],
+      }, {
+        type: 1,
+        components: [
+          { type: 2, style: 2, label: '💰 Balance', custom_id: `${CASINO_PREFIX}bal` },
           { type: 2, style: 2, label: '📊 Stats', custom_id: `${CASINO_PREFIX}stats` },
         ],
       }],
@@ -237,10 +249,11 @@ export class Casino {
     const fmt = (n: number) => n.toLocaleString('en-US');
     const signed = (n: number) => `${n >= 0 ? '+' : '−'}${fmt(Math.abs(n))}`;
     const when = (ms: number) => `<t:${Math.floor(ms / 1000)}:R>`;
-    const kind = (k: string) => (k === 'slots' || k === 'reaper' ? '🎰' : k === 'coinflip' ? '🪙' : '🃏');
+    const kind = (k: string) => (k === 'slots' || k === 'reaper' ? '🎰' : k === 'coinflip' ? '🪙' : k === 'roulette' ? '🎡' : '🃏');
     const slots = g.games.find((x) => x.kind === 'slots');
     const bj = g.games.find((x) => x.kind === 'blackjack');
     const cf = g.games.find((x) => x.kind === 'coinflip');
+    const rl = g.games.find((x) => x.kind === 'roulette');
     const all = g.games.reduce((a, x) => ({ games: a.games + x.games, wagered: a.wagered + x.wagered, paid: a.paid + x.paid }), { games: 0, wagered: 0, paid: 0 });
     const house = all.wagered - all.paid;
     const line = (x: { games: number; wagered: number; paid: number } | undefined, label: string, extra: string) =>
@@ -270,6 +283,7 @@ export class Casino {
               line(slots, '🎰 Slots', g.freeSpins ? ` · ${fmt(g.freeSpins)} free spin rounds` : ''),
               line(bj, '🃏 Blackjack', g.blackjacks ? ` · ${fmt(g.blackjacks)} blackjacks` : ''),
               ...(cf ? [line(cf, '🪙 Coinflip', '')] : []),
+              ...(rl ? [line(rl, '🎡 Roulette', '')] : []),
             ].join('\n')
           : `Nobody has played yet. Open the casino with \`${prefix}casino\`.`,
         fields: [
@@ -860,6 +874,59 @@ export class Casino {
               ...(sp ? [] : [{ type: 2, style: 1, label: `Split · ${fmt(base)}`, custom_id: `${CASINO_PREFIX}p:${g.id}`, disabled: !canSplit }]),
             ],
           }],
+    };
+  }
+
+  // ---------------------------------------------------------------- roulette
+
+  /**
+   * One roulette spin: the bet ("red", "17", "2nd", "col3"…) at this amount. A win pays 36× / 3× / 2×
+   * (stake included); the house edge and admin luck work through spinRoulette() (~90% back normally).
+   */
+  async roulette(guildId: string | null, channelId: string | null, userId: string, amountInput: string, betInput: string): Promise<Reply> {
+    this.checkChannel(guildId, channelId);
+    const bet = parseRouletteBet(betInput);
+    if (!bet) throw new CasinoError('Pick a bet: a number **0–36**, **red**/**black**, **odd**/**even**, **low**/**high**, a dozen **1st**/**2nd**/**3rd** or a column **col1**/**col2**/**col3**.');
+    const stake = this.stake(userId, amountInput);
+    const { n } = spinRoulette(this.rng, bet, ROULETTE_RETURN * this.luckMultiplier(userId));
+    const won = covers(bet, n);
+    const payout = won ? stake * payMult(bet) : 0;
+    const id = this.repo.casinoStart({
+      kind: 'roulette', guild_id: guildId, channel_id: channelId, user_id: userId, bet: stake, payout,
+      state: JSON.stringify({ bet: betCode(bet), n }),
+    }, START_POINTS, this.now());
+    if (id === null) throw new CasinoError("You don't have that many points.");
+    const fmt = (n: number) => n.toLocaleString('en-US');
+    const dot = { red: '🔴', black: '⚫', green: '🟢' }[colorOf(n)];
+    const plain = betLabel(bet).replace(/\*/g, '');
+    const png = await renderRoulette(n, won ? 'win' : 'lose', `You bet ${plain}`).catch((e) => {
+      this.log(`casino: roulette image failed: ${(e as Error).message}`);
+      return null;
+    });
+    const balance = this.balance(userId);
+    const code = betCode(bet);
+    return {
+      embed: {
+        title: '🎡 Roulette',
+        color: won ? 0x3fb950 : 0xf85149,
+        description: [
+          `<@${userId}> bet **${fmt(stake)}** on ${betLabel(bet)}: the ball lands on ${dot} **${n}**!`,
+          won ? `✅ Won **${fmt(payout)}** (${payMult(bet)}×)` : `❌ Lost −${fmt(stake)}`,
+          `-# ${fmt(balance)} points left`,
+        ].join('\n'),
+        ...(png ? { image: { url: 'attachment://roulette.png' } } : {}),
+      },
+      files: png ? [{ name: 'roulette.png', data: png }] : [],
+      clearAttachments: true,
+      components: [{
+        type: 1,
+        components: [
+          { type: 2, style: 3, label: `🎡 ${plain} again · ${fmt(stake)}`.slice(0, 80), custom_id: `${CASINO_PREFIX}rla:${userId}:${stake}:${code}`, disabled: balance < stake },
+          ...(code !== 'red' ? [{ type: 2, style: 4, label: `🔴 Red · ${fmt(stake)}`, custom_id: `${CASINO_PREFIX}rla:${userId}:${stake}:red`, disabled: balance < stake }] : []),
+          ...(code !== 'black' ? [{ type: 2, style: 2, label: `⚫ Black · ${fmt(stake)}`, custom_id: `${CASINO_PREFIX}rla:${userId}:${stake}:black`, disabled: balance < stake }] : []),
+          { type: 2, style: 2, label: '✏️ Change bet', custom_id: `${CASINO_PREFIX}rlc:${userId}:${stake}:${code}` },
+        ],
+      }],
     };
   }
 

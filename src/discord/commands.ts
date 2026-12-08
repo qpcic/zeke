@@ -147,10 +147,10 @@ export const commands: RESTPostAPIChatInputApplicationCommandsJSONBody[] = [
     .addUserOption((o) => o.setName('user').setDescription("Someone else's points"))
     .toJSON(),
 
-  new SlashCommandBuilder().setName('casino').setDescription('Blackjack and League item slots for your bet points')
+  new SlashCommandBuilder().setName('casino').setDescription('Blackjack, League item slots and roulette for your bet points')
     .setIntegrationTypes(SERVER_ONLY.integrations).setContexts(SERVER_ONLY.contexts)
     .addStringOption((o) => o.setName('view').setDescription('Open the casino, or see everyone\'s stats and the jackpot').addChoices({ name: 'Stats and jackpot', value: 'stats' }))
-    .addChannelOption((o) => o.setName('channel').setDescription('Manage Server: only allow blackjack and slots in this channel').addChannelTypes(ChannelType.GuildText))
+    .addChannelOption((o) => o.setName('channel').setDescription('Manage Server: only allow the casino games in this channel').addChannelTypes(ChannelType.GuildText))
     .addBooleanOption((o) => o.setName('anywhere').setDescription('Manage Server: allow the casino in every channel again'))
     .toJSON(),
 
@@ -164,6 +164,12 @@ export const commands: RESTPostAPIChatInputApplicationCommandsJSONBody[] = [
     .addUserOption((o) => o.setName('player').setDescription('Duel this player (winner takes both stakes)'))
     .addBooleanOption((o) => o.setName('open').setDescription('Anyone can take the duel'))
     .addStringOption((o) => o.setName('side').setDescription('Solo: your call').addChoices({ name: 'Heads', value: 'heads' }, { name: 'Tails', value: 'tails' }))
+    .toJSON(),
+
+  new SlashCommandBuilder().setName('roulette').setDescription('Spin the roulette wheel for points: a number, a colour, odd/even, a dozen…')
+    .setIntegrationTypes(SERVER_ONLY.integrations).setContexts(SERVER_ONLY.contexts)
+    .addStringOption((o) => o.setName('amount').setDescription('How many: 500, 50k, 2.5m, half or all').setRequired(true).setMaxLength(12))
+    .addStringOption((o) => o.setName('bet').setDescription('0–36 (36×), 1st/2nd/3rd or col1–col3 (3×), red/black/odd/even/low/high (2×)').setRequired(true).setMaxLength(10))
     .toJSON(),
 
   new SlashCommandBuilder().setName('pay').setDescription('Send some of your bet points to someone')

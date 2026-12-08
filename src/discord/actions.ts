@@ -13,7 +13,7 @@ import type { LeagueEntryDto } from '../riot/types.ts';
  * Transport-agnostic command logic. Slash commands and $prefix messages both
  * parse into a CommandRequest and render the returned Reply.
  */
-export type CommandName = 'zeke' | 'ladder' | 'champ' | 'analyze' | 'peak' | 'duo' | 'rivals' | 'roles' | 'bets' | 'points' | 'pay' | 'casino' | 'coinflip' | 'lotto' | 'bethistory' | 'betinfo' | 'mmr' | 'link' | 'unlink' | 'mode' | 'profile' | 'recent' | 'live' | 'recap' | 'log' | 'server' | 'graph' | 'daily' | 'weekly' | 'leaderboard' | 'track' | 'scout' | 'help';
+export type CommandName = 'zeke' | 'ladder' | 'champ' | 'analyze' | 'peak' | 'duo' | 'rivals' | 'roles' | 'bets' | 'points' | 'pay' | 'casino' | 'coinflip' | 'roulette' | 'lotto' | 'bethistory' | 'betinfo' | 'mmr' | 'link' | 'unlink' | 'mode' | 'profile' | 'recent' | 'live' | 'recap' | 'log' | 'server' | 'graph' | 'daily' | 'weekly' | 'leaderboard' | 'track' | 'scout' | 'help';
 
 export interface CommandRequest {
   name: CommandName;
@@ -27,6 +27,8 @@ export interface CommandRequest {
   /** /coinflip: heads or tails (solo), and a duel open to anyone */
   coinSide?: 'heads' | 'tails';
   coinOpen?: boolean;
+  /** /roulette: what the bet is on ("red", "17", "2nd", "col3"…) */
+  rouletteBet?: string;
   /** Channel the command was typed in (the casino channel check). */
   inChannelId?: string | null;
   /** /pay amount: "500", "50k", "2.5m", "half", "all" */
@@ -191,7 +193,7 @@ export function helpEmbed(p: string): Embed {
           `${c('track add|remove|list')} accounts on the leaderboard (Manage Server)`,
           `${c('recap')} daily leaderboards every midnight, weekly on Mondays (Manage Server)`,
           `${c('log')} post every new game of the tracked accounts to a channel (Manage Server)`,
-          `${c('bet')} how bets work · ${c('bets #channel')} turn them on (Manage Server) · ${c('points')} your balance · ${c('pay @user 500')} send points · ${c('casino')} blackjack and slots (${c('casino #channel')} locks it to one channel, Manage Server) · ${c('bethistory')} your bets`,
+          `${c('bet')} how bets work · ${c('bets #channel')} turn them on (Manage Server) · ${c('points')} your balance · ${c('pay @user 500')} send points · ${c('casino')} blackjack, slots and roulette (${c('roulette 500 red')}; ${c('casino #channel')} locks it to one channel, Manage Server) · ${c('bethistory')} your bets`,
           `${c('server')} tracked accounts and this server's recap / game log channels`,
         ].join('\n'),
       },
@@ -373,6 +375,18 @@ export async function runCommand(service: Service, req: CommandRequest): Promise
           return service.casino.coinflipChallenge(g, req.inChannelId ?? null, req.callerId, req.amount, req.targetUserId ?? null, req.targetIsBot);
         }
         return await service.casino.coinflipSolo(g, req.inChannelId ?? null, req.callerId, req.amount, req.coinSide ?? 'heads');
+      } catch (e) {
+        if (e instanceof CasinoError) throw new UserError(e.message);
+        throw e;
+      }
+    }
+    case 'roulette': {
+      const g = needGuild();
+      const casinoCh = service.casinoChannel(g);
+      if (casinoCh && req.inChannelId && req.inChannelId !== casinoCh) throw new UserError(`The casino is only open in <#${casinoCh}>.`);
+      if (!req.amount || !req.rouletteBet) throw new UserError(`Usage: \`${p}roulette <amount> <bet>\`, e.g. \`${p}roulette 500 red\`. Bets: a number 0–36, red/black, odd/even, low/high, 1st/2nd/3rd (dozens), col1/col2/col3.`);
+      try {
+        return await service.casino.roulette(g, req.inChannelId ?? null, req.callerId, req.amount, req.rouletteBet);
       } catch (e) {
         if (e instanceof CasinoError) throw new UserError(e.message);
         throw e;
