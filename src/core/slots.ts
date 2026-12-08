@@ -66,7 +66,7 @@ export const SYMBOLS: SlotSymbol[] = [
   { key: 'OB', id: 447111, name: "Overlord's Bloodmail", short: "Overlord's Bloodmail", weight: 0.5389, pays: [150, 750, 3000], prismatic: true },
   // special (no line pays): at most one per grid; the spin it lands on pays nothing, the next
   // BLADE_SPINS spins are free at that bet with BLADE_LOCK squares locked to Wildcards
-  { key: 'GB', id: 447101, name: "Gambler's Blade", short: "Gambler's Blade", weight: 0.065, prismatic: true },
+  { key: 'GB', id: 447101, name: "Gambler's Blade", short: "Gambler's Blade", weight: 0.0619, prismatic: true },
   { key: 'GS', id: 4403, name: 'The Golden Spatula', short: 'Golden Spatula', weight: 0.3146, pays: [400, 2000, 10000], prismatic: true },
   { key: 'DK', id: 443056, name: "Demon King's Crown", short: "Demon King's Crown", weight: 0.1704, pays: [1000, 5000, 25000], prismatic: true },
   // the wild: shown as Arena's random "Legendary Fighter Item" (220001), a mystery item that fits a
@@ -74,23 +74,23 @@ export const SYMBOLS: SlotSymbol[] = [
   { key: 'W', id: 220001, name: 'Wildcard', short: 'Wildcard', weight: 4.5 },
   { key: 'SC', id: 3041, name: "Mejai's Soulstealer", short: "Mejai's", weight: 2.99 },
   // special: at most one per grid; lightning strikes FULMINATION_STRIKES random squares into Wildcards
-  { key: 'FU', id: 447119, name: 'Lightning Rod', short: 'Lightning Rod', weight: 0.18, prismatic: true },
+  { key: 'FU', id: 447119, name: 'Lightning Rod', short: 'Lightning Rod', weight: 0.1494, prismatic: true },
   // special: Mirage Blade, at most one per grid, as rare as Lightning Rod: the item most of the grid
   // shows makes MIRAGE_COPIES illusions of itself on random squares (see mirage())
-  { key: 'MB', id: 447100, name: 'Mirage Blade', short: 'Mirage Blade', weight: 0.18, prismatic: true },
+  { key: 'MB', id: 447100, name: 'Mirage Blade', short: 'Mirage Blade', weight: 0.1494, prismatic: true },
   // special: Puppeteer, at most one per grid, as rare as Lightning Rod: pulls one reel up or down a
   // row (its items wrap round), whichever pays the most (see puppeteer())
-  { key: 'PU', id: 447123, name: 'Puppeteer', short: 'Puppeteer', weight: 0.18, prismatic: true },
+  { key: 'PU', id: 447123, name: 'Puppeteer', short: 'Puppeteer', weight: 0.1494, prismatic: true },
   // special: Reaper's Toll (Arena prismatic, its passives are Reap and Sow), at most one per grid:
   // the middle row turns wild with the Toll (a wild too) in the centre, the player picks Reap (top
   // row) or Sow (bottom row) to play with it (the other doesn't count), wins ×DUAL_MULT. Each one is
   // worth ~22× the bet, so it's rare (~1 spin in 400): at Lightning Rod's 0.18 slots paid 141.6%.
-  { key: 'RT', id: 443090, name: "Reaper's Toll", short: "Reaper's Toll", weight: 0.02, prismatic: true },
+  { key: 'RT', id: 443090, name: "Reaper's Toll", short: "Reaper's Toll", weight: 0.0495, prismatic: true },
   // special: Reality Fracture (Arena prismatic), at most one per grid, never in free / Blade / fracture
   // spins: the spin it lands on pays nothing, then the next FRACTURE_SPINS spins are free at that bet
   // and the grid carries over: a square only changes to a rarer item (wilds count as the rarest and
   // stay), and Gambler's Blade, Reaper's Toll, Lightning Rod and Twilight's Edge can't land
-  { key: 'RF', id: 447102, name: 'Reality Fracture', short: 'Reality Fracture', weight: 0.02, prismatic: true },
+  { key: 'RF', id: 447102, name: 'Reality Fracture', short: 'Reality Fracture', weight: 0.0371, prismatic: true },
   // display only (never drawn): a face-down square while a Reaper's Toll row is being picked, and the
   // row that wasn't picked
   { key: 'HD', id: 0, name: '?', short: '?', weight: 0 },
@@ -100,7 +100,7 @@ export const SYMBOLS: SlotSymbol[] = [
   { key: 'AN', id: 220000, name: 'Stat Anvil', short: 'Stat Anvil', weight: 0.01, prismatic: true },
   { key: 'SA', id: 220000, name: 'Stat Anvil', short: 'Stat Anvil', weight: 0 },
   // special: lands on reels 2–4; its whole reel turns wild and every win that spin is ×2 (×4 with two…)
-  { key: 'TE', id: 447121, name: "Twilight's Edge", short: "Twilight's Edge", weight: 0.2268, prismatic: true },
+  { key: 'TE', id: 447121, name: "Twilight's Edge", short: "Twilight's Edge", weight: 0.2259, prismatic: true },
 ];
 export const SYM = Object.fromEntries(SYMBOLS.map((s) => [s.key, s])) as Record<SymKey, SlotSymbol>;
 
@@ -116,7 +116,7 @@ const isWild = (k: SymKey) => k === 'W' || k === 'TE' || k === 'SA' || k === 'RT
 /** Reaper's Toll: that spin's wins are multiplied by this. */
 export const DUAL_MULT = 2;
 /** Reaper's Toll: a payline that's all wilds (the middle row) pays this many line bets (before ×DUAL_MULT). */
-export const DUAL_WILD_LINE = 40;
+export const DUAL_WILD_LINE = 20;
 /** Stat Anvil: spins a landed anvil stays locked as a wild. */
 export const ANVIL_SPINS = 5;
 /** Stat Anvil: how many locked wilds one landing anvil gives (its own square + random others). */
@@ -130,7 +130,7 @@ export const RECIPE_PAY = 20;
 // → 0.291 on 2026-12-08 after Mirage Blade (2.9M spins: 92.2% at 0.308); → 0.271 after Puppeteer (2.4M spins: 92.7% at 0.291);
 // → 0.209 after Mejai's free spins went ×2 → ×4 (2.4M spins: 99.2% at 0.271; now ~1.48 points per 0.01);
 // → 0.172 after Reaper's Toll (2.4M spins: 95.6% at 0.209)
-export const TWO_PAY = 0.145;
+export const TWO_PAY = 0.095;
 /** Mejai's anywhere that aren't enough for free spins still pay (line bets, by count). */
 export const SCATTER_PAYS: Record<number, number> = { 2: 2 };
 export const FREE_SPINS: Record<number, number> = { 3: 10, 4: 15, 5: 25 };
@@ -222,7 +222,22 @@ export function drawGrid(rng: () => number, opts: {
 }
 
 /** Reality Fracture: free spins after it lands. */
-export const FRACTURE_SPINS = 5;
+export const FRACTURE_SPINS = 7;
+/**
+ * Reality Fracture spins pay this share of their wins (lines, scatters and any Mejai's free spins they
+ * trigger). Without it a fracture (7 spins, rare items piling up, anvils at the end) was worth ~95× the
+ * bet, ~48 points of return at 1 in 200.
+ */
+export const FRACTURE_PAY = 0.25;
+const scaled = (s: SpinResult, m: number): SpinResult => ({ ...s, wins: s.wins.map((w) => ({ ...w, pay: w.pay * m })), pay: s.pay * m, scatterPay: s.scatterPay * m });
+/** On the last FRACTURE_ANVIL_SPINS Reality Fracture spins, one more random square locks as a Stat Anvil wild each spin. */
+export const FRACTURE_ANVIL_SPINS = 2;
+/** A random square for the next fracture anvil, not one in `taken`; null if none is left. */
+export function fractureAnvil(rng: () => number, taken: [number, number][]): [number, number] | null {
+  const open: [number, number][] = [];
+  for (let r = 0; r < REELS; r++) for (let w = 0; w < ROWS; w++) if (!taken.some(([x, y]) => x === r && y === w)) open.push([r, w]);
+  return open.length ? open[Math.floor(rng() * open.length)]! : null;
+}
 /** Reality Fracture spins: these can't land. */
 export const FRACTURE_BANNED: SymKey[] = ['GB', 'RT', 'FU', 'TE'];
 /** Rarity for Reality Fracture: wilds are the rarest, items by their 5-of-a-kind prize, specials −1. */
@@ -462,6 +477,7 @@ export function play(rng: () => number, opts: { boosted?: boolean; anvils?: [num
       base = dualPick === 0 ? top : bottom;
     }
   }
+  if (opts.fracture) base = scaled(base, FRACTURE_PAY);
   const free = { spins: 0, pay: 0, best: null as SpinResult | null, bestPay: 0 };
   // Gambler's Blade: this spin pays nothing (no lines, free spins or jackpot); the boost comes next
   if (base.grid.some((col) => col.includes('GB'))) return { base, free, jackpot: false, pay: 0, blade: true, anvils, anvilSpawned };
@@ -481,7 +497,7 @@ export function play(rng: () => number, opts: { boosted?: boolean; anvils?: [num
     const s = dualWield(g, rng)
       ? times({ ...evaluate(dualRow(g, rng() < 0.5 ? 0 : 2), st), mirage: mg, pulled: pl }, DUAL_MULT)
       : { ...evaluate(g, st), mirage: mg, pulled: pl };
-    const p = s.pay * FREE_MULT;
+    const p = s.pay * FREE_MULT * (opts.fracture ? FRACTURE_PAY : 1);
     free.pay += p;
     if (p > free.bestPay) { free.bestPay = p; free.best = s; }
     if (s.scatters >= 3) left += FREE_RETRIGGER;
