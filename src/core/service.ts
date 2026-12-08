@@ -13,7 +13,7 @@ import { renderRecap, type RecapGame, type RecapHeader } from '../render/image/r
 import { renderBanPlan } from '../render/image/banplan.ts';
 import { renderLotto, type LottoEntryView } from '../render/image/lotto.ts';
 import { renderProfile, type ProfileData, type QueueCard } from '../render/image/profile.ts';
-import { absoluteLp, apexCutoff, compareDivision, formatTierDiv, isApex, winsToApex, winsToNext, type Rank } from './rank.ts';
+import { absoluteLp, apexCutoffs, apexSlots, compareDivision, formatTierDiv, isApex, winsToApex, winsToNext, type Rank } from './rank.ts';
 import { discoverFivesQueue, scoutPlayers, scoutTeam } from './scout.ts';
 import { saveFivesQueue } from './queues.ts';
 import { renderLive, type LivePlayer } from '../render/image/live.ts';
@@ -1142,12 +1142,11 @@ export class Service {
     if (!c || this.now() - c.at > 30 * 60_000) {
       const lists = await Promise.all((['challenger', 'grandmaster', 'master'] as const).map((t) => this.riot.getApexLeague(platform, t, queue).catch(() => null)));
       const all = lists.flatMap((l) => l?.entries ?? []).sort((a, b) => b.leaguePoints - a.leaguePoints);
-      // tier cutoffs: the lowest LP in Challenger / Grandmaster (null if that list didn't load)
-      const [chall, gm] = lists;
-      const cutoffs = {
-        CHALLENGER: chall ? apexCutoff('CHALLENGER', chall.entries.map((e) => e.leaguePoints)) : null,
-        GRANDMASTER: gm ? apexCutoff('GRANDMASTER', gm.entries.map((e) => e.leaguePoints)) : null,
-      };
+      // tier cutoffs from the whole Master+ ladder and the region's spots (null if a list didn't load)
+      const slots = apexSlots(platform, queue);
+      const cutoffs = slots && lists.every(Boolean)
+        ? apexCutoffs(all.map((e) => e.leaguePoints), slots)
+        : { GRANDMASTER: null, CHALLENGER: null };
       c = { at: this.now(), ranking: new Map(all.map((e, i) => [e.puuid, i + 1])), total: all.length, cutoffs };
       this.apexCache.set(key, c);
     }
@@ -2241,6 +2240,19 @@ export class Service {
         const points = GAME_REWARD + BETTOR_BONUS * this.repo.bettorsOn(g.match.metadata.matchId, g.player.puuid);
         for (const u of this.repo.usersLinkedTo(g.player.puuid)) {
           this.repo.rewardGame(g.match.metadata.matchId, u, points, START_POINTS, this.now());
+        }
+      }
+      // multikills give slots rewards to the linked Discord users (once per game per user)
+      if (!g.remake) {
+        const me = g.match.info.participants.find((p) => p.puuid === g.player.puuid);
+        const kills = me ? (me.pentaKills > 0 ? 5 : me.quadraKills > 0 ? 4 : me.tripleKills > 0 ? 3 : 0) : 0;
+        if (kills) {
+          for (const u of this.repo.usersLinkedTo(g.player.puuid)) {
+            const key = `multikill_paid:${g.match.metadata.matchId}:${u}`;
+            if (this.repo.getKv(key)) continue;
+            this.repo.setKv(key, '1');
+            this.casino.grantMultikill(u, kills as 3 | 4 | 5);
+          }
         }
       }
       const guilds = this.repo.guildsTracking(g.player.puuid);
