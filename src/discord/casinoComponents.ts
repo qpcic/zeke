@@ -122,6 +122,13 @@ export async function onCasinoComponent(service: Service, i: ButtonInteraction |
       await i.reply({ ...payload(service.bets.pointsReply(i.guildId ?? '', i.user.id)), flags: MessageFlags.Ephemeral });
       return;
     }
+    if (kind === 'rt') {
+      // Reaper's Toll: Reap (top row) or Sow (bottom row)
+      await i.deferUpdate();
+      await i.editReply(editPayload(await casino.reaperPick(Number(a), i.user.id, b === 't' ? 0 : 2)));
+      audit(`slots reaper ${b === 't' ? 'reap' : 'sow'}`);
+      return;
+    }
     if (kind === 'h' || kind === 's' || kind === 'd' || kind === 'p') {
       await i.deferUpdate();
       await i.editReply(editPayload(await casino.bjAction(Number(a), i.user.id, kind)));

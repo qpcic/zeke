@@ -3,7 +3,7 @@ import type { CasinoRow, Repo } from '../db/repo.ts';
 import { renderBlackjack } from '../render/image/blackjack.ts';
 import { renderCoin } from '../render/image/coin.ts';
 import { renderSlots } from '../render/image/slots.ts';
-import { MIRAGE_COPIES, ANVIL_COPIES, ANVIL_SPINS, BLADE_LOCK, BLADE_SPINS, FULMINATION_STRIKES, evaluate, REELS, ROWS, type Grid, FREE_MULT, FREE_SPINS, JACKPOT_EVERY, TWILIGHT_MULT, JACKPOT_SCATTERS, lineName, MIN_BET, play, POT_SEED, POT_SHARE, RECIPE_PAY, SYM, SYMBOLS } from './slots.ts';
+import { FRACTURE_SPINS, DUAL_MULT, type SpinResult, MIRAGE_COPIES, ANVIL_COPIES, ANVIL_SPINS, BLADE_LOCK, BLADE_SPINS, FULMINATION_STRIKES, evaluate, REELS, ROWS, type Grid, FREE_MULT, FREE_SPINS, JACKPOT_EVERY, TWILIGHT_MULT, JACKPOT_SCATTERS, lineName, MIN_BET, play, POT_SEED, POT_SHARE, RECIPE_PAY, SYM, SYMBOLS } from './slots.ts';
 import { parseAmount, START_POINTS } from './bets.ts';
 import type { LogPoster, Reply } from './service.ts';
 
@@ -190,16 +190,10 @@ export class Casino {
             value: [
               `5 reels, 10 lines; your bet is split over the lines (min ${MIN_BET}). 3, 4 or 5 of an item from the left pay (paytable below).`,
               `🎲 **${SYM.W.short}** is wild (reels 2–4)`,
-              `🌗 **${SYM.TE.short}** (rare, reels 2–4): its whole reel turns wild and that spin's wins are **×${TWILIGHT_MULT}**`,
-              `⚡ **${SYM.FU.short}** (about 1 spin in 45): lightning turns ${FULMINATION_STRIKES} random squares into ${SYM.W.short}s`,
-              `🪞 **${SYM.MB.short}** (about 1 spin in 45): the item the grid shows most makes ${MIRAGE_COPIES} illusions of itself on other squares`,
-              `🎭 **${SYM.PU.short}** (about 1 spin in 45): pulls one reel a row up or down, whichever pays the most`,
-              `🔨 **${SYM.AN.short}** (about 1 spin in 740): pays nothing that spin, then it plus ${ANVIL_COPIES - 1} random anvils are wilds for your next **${ANVIL_SPINS} spins** at that bet`,
-              `🔥 **Multikills** in your ranked games: triple = 3 spins with a guaranteed ${SYM.AN.short}, quadra = 5, penta = a guaranteed ${SYM.GB.short} + 10 anvil spins`,
-              `🗡️ **${SYM.GB.short}** (about 1 spin in 115): pays nothing that spin, then your next **${BLADE_SPINS} spins are free** at that bet, middle row of reels 3–5 wild`,
               `🔨 **${SYM.BF.short} → ${SYM.PX.short} → ${SYM.CL.short}** on reels 1–3 of a line builds an **Infinity Edge**: ${RECIPE_PAY / 10}×`,
               `🎁 **${SYM.SC.short}** ×3 / ×4 / ×5 anywhere: ${FREE_SPINS[3]} / ${FREE_SPINS[4]} / ${FREE_SPINS[5]} free spins, wins ×${FREE_MULT}`,
               `💰 **${JACKPOT_SCATTERS}+ ${SYM.SC.short}** on your spin (not in free spins) wins the **jackpot pot** (every spin anywhere adds ${POT_SHARE * 100}%)`,
+              `✨ Arena items with special effects: see **Slots specials** below`,
             ].join('\n'),
             inline: false,
           },
@@ -207,6 +201,22 @@ export class Casino {
             // 26 items don't fit with all three amounts: the 5-in-a-row prize, rarest first
             name: '💰 Paytable · 5 in a row (× bet)',
             value: SYMBOLS.filter((x) => x.pays).reverse().map((x) => `${x.prismatic ? '🌈' : ''}${x.short} **${x.pays![2] / 10}**`).join(' · ').slice(0, 1024),
+            inline: false,
+          },
+          {
+            // kept short: every embed field must stay under 1024 characters or the lobby fails to post
+            name: '✨ Slots specials',
+            value: [
+              `🌗 **${SYM.TE.short}** (reels 2–4): its reel turns wild, wins ×${TWILIGHT_MULT}`,
+              `⚡ **${SYM.FU.short}** (1 in 45): ${FULMINATION_STRIKES} squares turn ${SYM.W.short}`,
+              `🪞 **${SYM.MB.short}** (1 in 45): the most common item copies itself onto ${MIRAGE_COPIES} squares`,
+              `🎭 **${SYM.PU.short}** (1 in 45): nudges the best reel a row`,
+              `🗡️ **${SYM.GB.short}** (1 in 115): no win, then ${BLADE_SPINS} free spins with the middle of reels 3–5 wild`,
+              `🌀 **${SYM.RF.short}** (1 in 375): no win, then ${FRACTURE_SPINS} free spins where squares only get rarer and wilds stay`,
+              `⚰️ **${SYM.RT.short}** (1 in 400): middle row wild, pick **Reap** (top) or **Sow** (bottom), wins ×${DUAL_MULT}`,
+              `🔨 **${SYM.AN.short}** (1 in 740): no win, then ${ANVIL_COPIES} anvils stay wild for ${ANVIL_SPINS} spins at that bet`,
+              `🔥 **Multikills** in ranked: triple 3 / quadra 5 guaranteed-anvil spins, penta a ${SYM.GB.short} + 10`,
+            ].join('\n').slice(0, 1024),
             inline: false,
           },
         ],
@@ -232,7 +242,7 @@ export class Casino {
     const fmt = (n: number) => n.toLocaleString('en-US');
     const signed = (n: number) => `${n >= 0 ? '+' : '−'}${fmt(Math.abs(n))}`;
     const when = (ms: number) => `<t:${Math.floor(ms / 1000)}:R>`;
-    const kind = (k: string) => (k === 'slots' ? '🎰' : '🃏');
+    const kind = (k: string) => (k === 'slots' || k === 'reaper' ? '🎰' : k === 'coinflip' ? '🪙' : '🃏');
     const slots = g.games.find((x) => x.kind === 'slots');
     const bj = g.games.find((x) => x.kind === 'blackjack');
     const cf = g.games.find((x) => x.kind === 'coinflip');
@@ -317,6 +327,16 @@ export class Casino {
     }
   }
 
+  /** Reality Fracture spins waiting for this player: at what bet, how many, and the grid they carry over. */
+  fracture(userId: string): { bet: number; left: number; grid: Grid } | null {
+    try {
+      const f = JSON.parse(this.repo.getKv(`fracture:${userId}`) ?? 'null') as { bet: number; left: number; grid: Grid } | null;
+      return f && f.left > 0 && f.bet > 0 && Array.isArray(f.grid) ? f : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** Stat Anvils locked on this player's grid: square, spins left and the bet they locked to. */
   anvils(userId: string): { cell: [number, number]; left: number; bet?: number }[] {
     try {
@@ -356,37 +376,48 @@ export class Casino {
 
   async spin(guildId: string | null, channelId: string | null, userId: string, amountInput: string): Promise<Reply> {
     this.checkChannel(guildId, channelId);
-    const boost = this.blade(userId);
-    // multikill rewards: a waiting Blade first (not during Blade spins), then guaranteed anvils
+    // Reality Fracture spins come first (free, the grid carries over), then Gambler's Blade spins
+    const frac = this.fracture(userId);
+    const boost = frac ? null : this.blade(userId);
+    const freeSpin = !!frac || !!boost;
+    // multikill rewards: a waiting Blade first (not during Blade / fracture spins), then guaranteed anvils
     const mk = this.multikillRewards(userId);
-    const force: 'AN' | 'GB' | undefined = mk.blades > 0 && !boost ? 'GB' : mk.anvils > 0 ? 'AN' : undefined;
+    const force: 'AN' | 'GB' | undefined = mk.blades > 0 && !freeSpin ? 'GB' : mk.anvils > 0 ? 'AN' : undefined;
     const locks = this.anvils(userId);
     // Stat Anvils lock the bet they landed on (like the Blade), so it can't be raised mid-run
     const anvilBet = locks.find((a) => a.bet && a.bet > 0)?.bet;
-    const bet = boost ? boost.bet : anvilBet ?? this.stake(userId, amountInput);
-    if (!boost && bet < MIN_BET) throw new CasinoError(`Slots need at least ${MIN_BET} points (the bet is split over 10 lines).`);
-    let r = play(this.rng, { boosted: !!boost, anvils: locks.map((a) => a.cell), force });
+    const bet = frac ? frac.bet : boost ? boost.bet : anvilBet ?? this.stake(userId, amountInput);
+    if (!freeSpin && bet < MIN_BET) throw new CasinoError(`Slots need at least ${MIN_BET} points (the bet is split over 10 lines).`);
+    let r = play(this.rng, { boosted: !!boost, anvils: locks.map((a) => a.cell), force, dual: 'ask', fracture: frac?.grid });
     // admin luck: sometimes the spin is played twice; the better (lucky) or worse (unlucky) one is kept
     // (a Gambler's Blade counts as ~19× the bet)
     const luck = this.luckOf(userId, 'slots');
     if (luck !== 0 && this.rng() < Math.abs(luck)) {
-      const again = play(this.rng, { boosted: !!boost, anvils: locks.map((a) => a.cell), force });
-      const value = (x: typeof r) => x.pay + (x.blade ? 190 : 0);
+      const again = play(this.rng, { boosted: !!boost, anvils: locks.map((a) => a.cell), force, dual: 'ask', fracture: frac?.grid });
+      // a Reaper's Toll still to be picked counts as the average of its two rows
+      const value = (x: typeof r) => x.pay + (x.blade ? 190 : 0) + (x.fractured ? 190 : 0) + (x.dual ? (x.dual.top.pay + x.dual.bottom.pay) / 2 : 0);
       if (luck > 0 ? value(again) > value(r) : value(again) < value(r)) r = again;
     }
     // a paid spin feeds the pot; a jackpot takes it and it starts again from the seed
     const stored = Number(this.repo.getKv('slots_pot'));
-    const potBefore = (Number.isFinite(stored) && stored > 0 ? stored : POT_SEED) + (boost ? 0 : bet * POT_SHARE);
+    const potBefore = (Number.isFinite(stored) && stored > 0 ? stored : POT_SEED) + (freeSpin ? 0 : bet * POT_SHARE);
     const jackpot = r.jackpot ? Math.floor(potBefore) : 0;
     const payout = Math.floor((r.pay * bet) / 10) + jackpot;
     const id = this.repo.casinoStart({
-      kind: 'slots', guild_id: guildId, channel_id: channelId, user_id: userId, bet: boost ? 0 : bet, payout,
-      state: JSON.stringify({ grid: r.base.grid, base: r.base.pay, free: r.free.spins, freePay: r.free.pay, jackpot, blade: r.blade, boosted: !!boost, bladeBet: boost ? bet : undefined }),
+      kind: 'slots', guild_id: guildId, channel_id: channelId, user_id: userId, bet: freeSpin ? 0 : bet, payout,
+      state: JSON.stringify({ grid: r.base.grid, base: r.base.pay, free: r.free.spins, freePay: r.free.pay, jackpot, blade: r.blade, boosted: !!boost, bladeBet: boost ? bet : undefined, fractured: r.fractured, fracture: !!frac }),
     }, START_POINTS, this.now());
     if (id === null) throw new CasinoError("You don't have that many points.");
     this.repo.setKv('slots_pot', String(r.jackpot ? POT_SEED : potBefore));
+    // Reaper's Toll: the row's win waits for the pick, as its own (stake-free) game
+    const reaperId = r.dual
+      ? this.repo.casinoStart({ kind: 'reaper', guild_id: guildId, channel_id: channelId, user_id: userId, bet: 0, state: JSON.stringify({ top: r.dual.top, bottom: r.dual.bottom, bet }) }, START_POINTS, this.now())
+      : null;
     const left = boost ? boost.left - 1 : r.blade ? BLADE_SPINS : 0;
     if (boost || r.blade) this.repo.setKv(`blade:${userId}`, JSON.stringify({ bet, left }));
+    // Reality Fracture: start (landing) or count down, carrying the grid into the next spin
+    const fracLeft = frac ? frac.left - 1 : r.fractured ? FRACTURE_SPINS : 0;
+    if (frac || r.fractured) this.repo.setKv(`fracture:${userId}`, JSON.stringify({ bet, left: fracLeft, grid: r.fracture?.grid ?? frac?.grid }));
     // Stat Anvils: the locked ones used up a spin; new ones lock from the next spin
     const anvilsNext = [
       ...locks.map((a) => ({ ...a, left: a.left - 1, bet })).filter((a) => a.left > 0 && !r.anvils.some(([x, y]) => x === a.cell[0] && y === a.cell[1])),
@@ -403,7 +434,11 @@ export class Casino {
 
     const fmt = (n: number) => n.toLocaleString('en-US');
     const pts = (lineBets: number) => Math.floor((lineBets * bet) / 10);
-    const net = payout - (boost ? 0 : bet);
+    const net = payout - (freeSpin ? 0 : bet);
+    const fractureLine = r.fractured
+      ? `🌀 **${SYM.RF.short}!** This spin pays nothing... but your next **${FRACTURE_SPINS} spins are free** at ${fmt(bet)}, and the grid stays: a square only changes to a **rarer item**, wilds stay put, and ${SYM.GB.short}, ${SYM.RT.short}, ${SYM.FU.short} and ${SYM.TE.short} can't land.`
+      : frac ? `🌀 Free ${SYM.RF.short} spin at ${fmt(bet)} · ${r.fracture?.upgraded.length ?? 0} square${r.fracture?.upgraded.length === 1 ? '' : 's'} got rarer · ${fracLeft ? `**${fracLeft}** left` : '**that was the last one**'}`
+      : '';
     const bladeLine = r.blade
       ? `🗡️ **${SYM.GB.short}!** This spin pays nothing... but your next **${BLADE_SPINS} spins are free** at ${fmt(bet)}, with the middle row of reels 3–5 locked to **${SYM.W.short}s**.`
       : boost ? `🗡️ Free ${SYM.GB.short} spin at ${fmt(bet)} · ${left ? `**${left}** left` : '**that was the last one**'}` : '';
@@ -432,9 +467,11 @@ export class Casino {
       : '';
     const more = r.base.wins.length > 4 ? ` · ${r.base.wins.length - 4} more line${r.base.wins.length - 4 === 1 ? '' : 's'}` : '';
     const headline =
-      r.blade ? '🗡️ **GAMBLER\'S BLADE**'
-      : boost && payout === 0 ? '❌ No win (free spin)'
-      : boost ? `✅ Won **${fmt(payout)}** (free spin)`
+      r.dual ? `⚰️ **${SYM.RT.short}!** Pick **Reap** (top row) or **Sow** (bottom row)`
+      : r.blade ? '🗡️ **GAMBLER\'S BLADE**'
+      : r.fractured ? '🌀 **REALITY FRACTURE**'
+      : freeSpin && payout === 0 ? '❌ No win (free spin)'
+      : freeSpin ? `✅ Won **${fmt(payout)}** (free spin)`
       : jackpot ? `💰 **JACKPOT! ${fmt(jackpot)} points!**`
       : r.free.spins ? '🎁 **FREE SPINS!**'
       : net >= bet * 9 ? `💥 **BIG WIN: ${fmt(payout)}**`
@@ -442,7 +479,9 @@ export class Casino {
       : payout > 0 ? `↩️ Won **${fmt(payout)}**`
       : `❌ No win: −${fmt(bet)}`;
     const banner =
-      r.blade ? { text: `GAMBLER'S BLADE · ${BLADE_SPINS} FREE SPINS`, mood: 'free' as const }
+      r.dual ? { text: "REAPER'S TOLL · PICK A ROW", mood: 'free' as const }
+      : r.fractured ? { text: `REALITY FRACTURE · ${FRACTURE_SPINS} FREE SPINS`, mood: 'free' as const }
+      : r.blade ? { text: `GAMBLER'S BLADE · ${BLADE_SPINS} FREE SPINS`, mood: 'free' as const }
       : jackpot ? { text: `JACKPOT · ${fmt(jackpot)}`, mood: 'jackpot' as const }
       : r.free.spins ? { text: `${r.free.spins} FREE SPINS`, mood: 'free' as const }
       : net >= bet * 9 ? { text: `BIG WIN · ${Math.round(payout / bet)}×`, mood: 'win' as const }
@@ -451,28 +490,31 @@ export class Casino {
       : r.base.mirage?.cells.length ? { text: 'MIRAGE BLADE', mood: 'free' as const }
       : r.base.pulled ? { text: 'PUPPETEER', mood: 'free' as const }
       : r.anvils.length ? { text: `STAT ANVIL · ${ANVIL_SPINS} WILD SPINS`, mood: 'free' as const }
+      : frac ? { text: `REALITY FRACTURE · ${fracLeft ? `${fracLeft} LEFT` : 'LAST SPIN'}`, mood: 'free' as const }
       : null;
     // a Blade spin pays nothing, so nothing is drawn as won; boosted spins show the locked squares
-    const shown = r.blade ? { ...r.base, wins: [], scatters: 0, twilight: [], struck: [], mirage: undefined, pulled: null } : r.base;
-    const png = await renderSlots(shown, banner, this.assets, { locked: boost ? BLADE_LOCK : [], blade: r.blade }).catch((e) => {
+    const shown = r.blade || r.fractured ? { ...r.base, wins: [], scatters: 0, twilight: [], struck: [], mirage: undefined, pulled: null } : r.base;
+    const png = await renderSlots(shown, banner, this.assets, { locked: boost ? BLADE_LOCK : [], blade: r.blade, fracture: r.fractured, upgraded: frac ? r.fracture?.upgraded : undefined }).catch((e) => {
       this.log(`casino: slots image failed: ${(e as Error).message}`);
       return null;
     });
     return {
       embed: {
         title: '🎰 Slots',
-        color: r.blade ? 0xb28dff : jackpot ? 0xf5c542 : r.free.spins ? 0xb28dff : payout > (boost ? 0 : bet) ? 0x3fb950 : payout > 0 ? 0x8b949e : 0xf85149,
+        color: r.blade ? 0xb28dff : jackpot ? 0xf5c542 : r.free.spins ? 0xb28dff : payout > (freeSpin ? 0 : bet) ? 0x3fb950 : payout > 0 ? 0x8b949e : 0xf85149,
         description: [
-          `<@${userId}> ${boost ? 'free spin at' : 'bet'} **${fmt(bet)}**: ${headline}`,
+          `<@${userId}> ${freeSpin ? 'free spin at' : 'bet'} **${fmt(bet)}**: ${headline}`,
           mkLine,
           bladeLine,
-          r.blade ? '' : twilightLine,
-          r.blade ? '' : fulminationLine,
-          r.blade ? '' : mirageLine,
-          r.blade ? '' : pulledLine,
+          fractureLine,
+          r.blade || r.fractured ? '' : twilightLine,
+          r.blade || r.fractured ? '' : fulminationLine,
+          r.blade || r.fractured ? '' : mirageLine,
+          r.blade || r.fractured ? '' : pulledLine,
           anvilLine,
-          r.blade ? '' : lines.length ? `${lines.join('\n')}${more}` : '',
-          r.blade ? '' : freeLine,
+          r.dual ? `The middle row is wild and wins are **×${DUAL_MULT}**. Only the row you pick plays: the other one is cut down.` : '',
+          r.blade || r.fractured ? '' : lines.length ? `${lines.join('\n')}${more}` : '',
+          r.blade || r.fractured ? '' : freeLine,
           jackpot || r.free.spins ? `Total won: **${fmt(payout)}**` : '',
           `-# ${fmt(this.balance(userId))} points left · jackpot pot ${fmt(this.pot())}`,
         ].filter(Boolean).join('\n'),
@@ -480,18 +522,74 @@ export class Casino {
       },
       files: png ? [{ name: 'slots.png', data: png }] : [],
       clearAttachments: true,
-      components: [this.againRow('sla', userId, bet, '🎰 Spin again')],
+      components: [
+        ...(reaperId ? [{
+          type: 1,
+          components: [
+            { type: 2, style: 1, label: 'Reap · top row', emoji: { name: '⬆️' }, custom_id: `${CASINO_PREFIX}rt:${reaperId}:t` },
+            { type: 2, style: 1, label: 'Sow · bottom row', emoji: { name: '⬇️' }, custom_id: `${CASINO_PREFIX}rt:${reaperId}:b` },
+          ],
+        }] : []),
+        this.againRow('sla', userId, bet, '🎰 Spin again'),
+      ],
+    };
+  }
+
+  /** Reaper's Toll: settle a pick (once). Returns the row that played. */
+  private reaperSettle(id: number, row: 0 | 2): 0 | 2 {
+    const g = this.repo.casinoGet(id)!;
+    const s = JSON.parse(g.state) as { top: SpinResult; bottom: SpinResult; bet: number; picked?: 0 | 2 };
+    if (g.status === 'done') return s.picked ?? row;
+    const chosen = row === 0 ? s.top : s.bottom;
+    this.repo.casinoSettle(id, JSON.stringify({ ...s, picked: row }), Math.floor((chosen.pay * s.bet) / 10), this.now());
+    return row;
+  }
+
+  /** Reaper's Toll button: the player picks Reap (top) or Sow (bottom); the post shows how it went. */
+  async reaperPick(id: number, userId: string, row: 0 | 2): Promise<Reply> {
+    const g = this.repo.casinoGet(id);
+    if (!g || g.kind !== 'reaper') throw new CasinoError("That Reaper's Toll is gone.");
+    if (g.user_id !== userId) throw new CasinoError("That's not your spin. Open your own with `$casino`.");
+    const picked = this.reaperSettle(id, row);
+    const s = JSON.parse(this.repo.casinoGet(id)!.state) as { top: SpinResult; bottom: SpinResult; bet: number };
+    const chosen = picked === 0 ? s.top : s.bottom, other = picked === 0 ? s.bottom : s.top;
+    const fmt = (n: number) => n.toLocaleString('en-US');
+    const pts = (lineBets: number) => Math.floor((lineBets * s.bet) / 10);
+    // both outer rows revealed: the picked one plays, the other is greyed out
+    const grid = chosen.grid.map((col, reel) => col.map((k, r) => (r === 2 - picked ? other.grid[reel]![2 - picked === 0 ? 0 : 2]! : k)));
+    const won = pts(chosen.pay);
+    const lines = [...chosen.wins].sort((a, b) => b.pay - a.pay).slice(0, 4).map((w) => `• ${lineName(w)} → ${fmt(pts(w.pay))}`);
+    const png = await renderSlots({ ...chosen, grid }, { text: `${picked === 0 ? 'REAP' : 'SOW'} · ×${DUAL_MULT}`, mood: won > 0 ? 'win' : 'lose' }, this.assets, { dimRow: 2 - picked }).catch((e) => {
+      this.log(`casino: slots image failed: ${(e as Error).message}`);
+      return null;
+    });
+    return {
+      embed: {
+        title: "🎰 Slots · Reaper's Toll",
+        color: won > 0 ? 0x3fb950 : 0x8b949e,
+        description: [
+          `<@${userId}> picked **${picked === 0 ? 'Reap (top row)' : 'Sow (bottom row)'}**: ${won > 0 ? `won **${fmt(won)}**` : 'no win'} (wins ×${DUAL_MULT})`,
+          lines.join('\n'),
+          `-# ${picked === 0 ? 'Sow' : 'Reap'} would have paid ${fmt(pts(other.pay))} · ${fmt(this.balance(userId))} points left`,
+        ].filter(Boolean).join('\n'),
+        ...(png ? { image: { url: 'attachment://slots.png' } } : {}),
+      },
+      files: png ? [{ name: 'slots.png', data: png }] : [],
+      clearAttachments: true,
+      components: [this.againRow('sla', userId, s.bet, '🎰 Spin again')],
     };
   }
 
   private againRow(kind: 'sla' | 'bja', userId: string, bet: number, label: string) {
     // Gambler's Blade spins waiting: the button plays those (free)
-    const boost = kind === 'sla' ? this.blade(userId) : null;
+    // free spins waiting (Reality Fracture first, then Gambler's Blade): the button plays those
+    const frac = kind === 'sla' ? this.fracture(userId) : null;
+    const boost = kind === 'sla' ? frac ?? this.blade(userId) : null;
     // Stat Anvils locked: the bet is set until they run out
     const anvilBet = kind === 'sla' && !boost ? this.anvils(userId).find((a) => a.bet && a.bet > 0)?.bet : undefined;
     if (anvilBet) bet = anvilBet;
     const can = boost !== null || this.balance(userId) >= bet;
-    const text = boost ? `🗡️ Free spin · ${boost.left} left` : `${label} · ${bet.toLocaleString('en-US')}`;
+    const text = boost ? `${frac ? '🌀' : '🗡️'} Free spin · ${boost.left} left` : `${label} · ${bet.toLocaleString('en-US')}`;
     return {
       type: 1,
       components: [
@@ -976,6 +1074,11 @@ export class Casino {
       if (g.kind === 'coinflip') {
         // nobody took the challenge: the stake goes back (the post updates when someone clicks it)
         this.expireCoinflip(g);
+        continue;
+      }
+      if (g.kind === 'reaper') {
+        // nobody picked: a row is picked at random (the post updates if they click later)
+        this.reaperSettle(g.id, this.rng() < 0.5 ? 0 : 2);
         continue;
       }
       if (g.kind !== 'blackjack') continue;

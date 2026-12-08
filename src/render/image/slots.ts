@@ -12,16 +12,19 @@ const CELL = 108, GAP = 10, PAD = 18, BANNER = 44;
 const W = PAD * 2 + REELS * CELL + (REELS - 1) * GAP;
 const LINE_COLORS = ['#f5c542', '#4c8dff', '#ff5c6c', '#3fb950', '#b28dff', '#ff9f43', '#4dd0e1', '#f06292', '#aed581', '#90a4ae'];
 
-const icons = new Map<number, Promise<Image | null>>();
-function itemIcon(id: number, assets: AssetSource | null): Promise<Image | null> {
-  if (!assets) return Promise.resolve(null);
-  if (!icons.has(id)) {
-    icons.set(id, (async () => {
+const icons = new Map<string, Promise<Image | null>>();
+/** A symbol's picture: its Data Dragon item, or its own icon URL; none for display-only squares. */
+function itemIcon(sym: { id: number; icon?: string }, assets: AssetSource | null): Promise<Image | null> {
+  if (!assets || (!sym.id && !sym.icon)) return Promise.resolve(null);
+  const key = sym.icon ?? String(sym.id);
+  if (!icons.has(key)) {
+    icons.set(key, (async () => {
+      if (sym.icon) return decode(await assets.image(sym.icon)).catch(() => null);
       const sd = await assets.staticData('').catch(() => null);
-      return sd ? decode(await assets.image(assets.itemUrl(sd, id))).catch(() => null) : null;
+      return sd ? decode(await assets.image(assets.itemUrl(sd, sym.id))).catch(() => null) : null;
     })());
   }
-  return icons.get(id)!;
+  return icons.get(key)!;
 }
 
 export async function renderSlots(
@@ -29,11 +32,14 @@ export async function renderSlots(
   banner: { text: string; mood: 'jackpot' | 'free' | 'win' | 'lose' } | null,
   assets: AssetSource | null,
   /** Gambler's Blade: squares locked to Wildcards (boosted spins), or the Blade itself to frame */
-  extra: { locked?: [number, number][]; blade?: boolean } = {},
+  extra: {
+    locked?: [number, number][]; blade?: boolean; /** Reaper's Toll: the row that wasn't picked, greyed out */ dimRow?: number;
+    /** Reality Fracture landed (frame it); squares a fracture spin made rarer */ fracture?: boolean; upgraded?: [number, number][];
+  } = {},
 ): Promise<Buffer> {
   ensureFonts();
   const keys = [...new Set(spin.grid.flat())] as SymKey[];
-  const imgs = new Map<SymKey, Image | null>(await Promise.all(keys.map(async (k) => [k, await itemIcon(SYM[k].id, assets)] as const)));
+  const imgs = new Map<SymKey, Image | null>(await Promise.all(keys.map(async (k) => [k, await itemIcon(SYM[k], assets)] as const)));
   const top = banner ? BANNER : 0;
   const H = PAD * 2 + top + ROWS * CELL + (ROWS - 1) * GAP;
   const canvas = createCanvas(W, H);
@@ -104,7 +110,8 @@ export async function renderSlots(
       const locked = extra.locked?.some(([r, w]) => r === reel && w === row) ?? false;
       const struck = spin.struck?.some(([r, w]) => r === reel && w === row) ?? false;
       const illusion = spin.mirage?.cells.some(([r, w]) => r === reel && w === row) ?? false; // Mirage Blade copies
-      const blade = extra.blade && k === 'GB';
+      const blade = (extra.blade && k === 'GB') || (extra.fracture && k === 'RF');
+      const upgraded = extra.upgraded?.some(([r, w]) => r === reel && w === row) ?? false; // Reality Fracture
       const anvil = k === 'SA' || k === 'AN'; // Stat Anvil: just landed, or locked as a wild
       if (SYM[k].prismatic) {
         // Arena prismatic items: a rainbow ring
@@ -115,14 +122,18 @@ export async function renderSlots(
         ctx.strokeStyle = g;
         ctx.stroke();
       }
-      if ((anything || extra.blade) && !hit && !sc && !blade && !locked && !struck && !anvil && !illusion) {
+      if (row === extra.dimRow) {
+        ctx.fillStyle = 'rgba(22,23,26,0.8)';
+        rounded(ctx, x, y, CELL, CELL, 12);
+        ctx.fill();
+      } else if ((anything || extra.blade || extra.fracture) && !hit && !sc && !blade && !locked && !struck && !anvil && !illusion && !upgraded) {
         ctx.fillStyle = 'rgba(22,23,26,0.55)';
         rounded(ctx, x, y, CELL, CELL, 12);
         ctx.fill();
       }
       rounded(ctx, x, y, CELL, CELL, 12);
-      ctx.lineWidth = hit || sc || blade || locked || struck || anvil || illusion ? 4 : 2;
-      ctx.strokeStyle = blade ? C.purple : sc ? C.purple : hit ? C.gold : struck ? '#4dd0e1' : illusion ? '#ff79c6' : locked ? '#c0c6d0' : anvil ? '#ff9f43' : '#2c2e35';
+      ctx.lineWidth = hit || sc || blade || locked || struck || anvil || illusion || upgraded ? 4 : 2;
+      ctx.strokeStyle = blade ? C.purple : sc ? C.purple : hit ? C.gold : struck ? '#4dd0e1' : illusion ? '#ff79c6' : upgraded ? '#00e5a8' : locked ? '#c0c6d0' : anvil ? '#ff9f43' : '#2c2e35';
       ctx.stroke();
     }
   }
